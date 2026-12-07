@@ -105,3 +105,29 @@ describe('fastify adapter', () => {
 
   it('discovery, signed JSON body, quota probe, error JSON and shared quota', () => contract(base, g.mk));
 });
+
+describe('public reads for the console', () => {
+  it('serves per-human usage and discovery with CORS, without a signature', async () => {
+    const { guard, chain } = makeGuard();
+    const { withPentos } = await import('../src/adapters/next');
+    const h = withPentos(async () => Response.json({ ok: true }, { status: 201 }), guard);
+    const f = (async (input: URL | string | Request, init?: RequestInit) => h(new Request(input, init), undefined)) as typeof fetch;
+    const agent = PentosAgent.fromKey('33'.repeat(32), { fetch: f });
+    chain.agents.set(agent.pubkeyHex, view(agent.pubkeyHex));
+    const did = view('x').did_hash;
+    const usage = async () => {
+      const r = await h(new Request(`https://svc.test/pentos/v1/human/${did}`), undefined);
+      expect(r.headers.get('access-control-allow-origin')).toBe('*');
+      return r.json();
+    };
+    expect(await usage()).toMatchObject({ used: 0, quota: 3, remaining: 3, window: '1d', service_id: POLICY.service_id });
+    expect((await agent.fetch('https://svc.test/tickets', { method: 'POST', body: '{}' })).status).toBe(201);
+    const u = await usage();
+    expect(u).toMatchObject({ used: 1, remaining: 2 });
+    expect(u.resets_at % 86400).toBe(0);
+    const disc = await h(new Request('https://svc.test/.well-known/pentos.json'), undefined);
+    expect(disc.headers.get('access-control-allow-origin')).toBe('*');
+    // not a did_hash: falls through to the signed pipeline and is refused
+    expect((await h(new Request(`https://svc.test/pentos/v1/human/${'z'.repeat(64)}`), undefined)).status).toBe(401);
+  });
+});

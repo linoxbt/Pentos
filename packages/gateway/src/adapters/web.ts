@@ -1,4 +1,4 @@
-import { type PentosContext, type PentosGuard } from '../guard';
+import { PUBLIC_HEADERS, type PentosContext, type PentosGuard } from '../guard';
 
 /**
  * Fetch-API adapter (Next.js App Router, Hono, Bun, Deno, workers).
@@ -11,7 +11,7 @@ export async function guardFetchRequest(
 ): Promise<{ response: Response } | { request: Request; ctx: PentosContext; headers: Record<string, string> }> {
   const url = new URL(request.url);
   const pub = await guard.publicRoute(request.method, url.pathname);
-  if (pub) return { response: Response.json(pub.body, { status: pub.status }) };
+  if (pub) return { response: Response.json(pub.body, { status: pub.status, headers: PUBLIC_HEADERS }) };
   const hasBody = request.method !== 'GET' && request.method !== 'HEAD';
   const body = hasBody ? new Uint8Array(await request.arrayBuffer()) : null;
   const out = await guard.handle({

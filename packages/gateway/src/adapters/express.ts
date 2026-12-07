@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { type PentosContext, type PentosGuard } from '../guard';
+import { PUBLIC_HEADERS, type PentosContext, type PentosGuard } from '../guard';
 
 type Req = IncomingMessage & {
   originalUrl?: string;
@@ -44,7 +44,7 @@ export function pentosExpress(guard: PentosGuard) {
     try {
       const url = req.originalUrl ?? req.url ?? '/';
       const pub = await guard.publicRoute(req.method ?? 'GET', url);
-      if (pub) return send(res, pub.status, {}, pub.body);
+      if (pub) return send(res, pub.status, PUBLIC_HEADERS, pub.body);
       let raw: Buffer;
       if (Buffer.isBuffer(req.rawBody)) raw = req.rawBody;
       else if (req._body || req.readableEnded) {

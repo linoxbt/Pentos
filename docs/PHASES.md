@@ -56,13 +56,13 @@ Spec 13 (M5)
 - [x] stdio and Streamable HTTP transports; key from env, never returned; PENTOS_ALLOWED_HOSTS
 - [x] Tests through an MCP client; pay refused without the scope
 
-## Phase 6: Console  `[~]`
+## Phase 6: Console  `[x]`
 Spec 6.3.1-6.3.2, 14 (M2-M5 UI)
-- [ ] Next.js App Router, Tailwind, mobile-first 360 px, dark
-- [ ] Keplr suggest chain, injected-provider detection, checked address shown
-- [ ] Screens: Bind, Agents (client keygen, batch 50, key shown once), Allowance, Usage (proofs), Kill switch
+- [x] Next.js App Router, Tailwind, mobile-first 360 px, dark
+- [x] Keplr suggest chain, injected-provider detection, checked address shown
+- [x] Screens: Bind, Agents (client keygen, batch 50, key shown once), Allowance, Usage (proofs), Kill switch
 
-## Phase 7: Demo, end to end, submission docs  `[ ]`
+## Phase 7: Demo, end to end, submission docs  `[~]`
 Spec 15, 21, 24, 25 (M6, M7)
 - [ ] TicketDrop: Mode A (per API key) and Mode B (Pentos), admin reset (tickets and quota keys)
 - [ ] `swarm.ts`: --mode A|B, --pay, --scrape; repeatable same-day runs

@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { DISCOVERY_PATH, PROOF_PATH, QUOTA_PROBE_PATH, type PentosContext, type PentosGuard } from '../guard';
+import { DISCOVERY_PATH, PUBLIC_HEADERS, QUOTA_PROBE_PATH, isPublicPath, type PentosContext, type PentosGuard } from '../guard';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -39,14 +39,15 @@ async function plugin(app: FastifyInstance, opts: PentosFastifyOptions) {
 
   const pub = async (req: FastifyRequest, reply: FastifyReply) => {
     const r = await guard.publicRoute('GET', req.url);
-    return reply.code(r?.status ?? 404).send(r?.body ?? { error: 'not_found' });
+    return reply.code(r?.status ?? 404).headers(PUBLIC_HEADERS).send(r?.body ?? { error: 'not_found' });
   };
   app.get(DISCOVERY_PATH, pub);
   app.get('/pentos/v1/proof/:epoch/:did', pub);
+  app.get('/pentos/v1/human/:did', pub);
   app.head(QUOTA_PROBE_PATH, async (_req, reply) => reply.code(204).send());
 
   app.addHook('preHandler', async (req: FastifyRequest, reply: FastifyReply) => {
-    if (req.method === 'GET' && (req.url.split('?')[0] === DISCOVERY_PATH || PROOF_PATH.test(req.url.split('?')[0]!))) return;
+    if (req.method === 'GET' && isPublicPath(req.url.split('?')[0]!)) return;
     const out = await guard.handle({
       method: req.method,
       url: req.url,

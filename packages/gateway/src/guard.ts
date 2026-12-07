@@ -32,6 +32,24 @@ export const QUOTA_PROBE_PATH = '/pentos/v1/quota';
 export const DISCOVERY_PATH = '/.well-known/pentos.json';
 export const ERROR_HEADER = 'X-Pentos-Error';
 export const PROOF_PATH = /^\/pentos\/v1\/proof\/(\d{1,12})\/([0-9a-f]{64})$/;
+/** GET: a human's units used in the current per_human window (console Usage screen). */
+export const HUMAN_USAGE_PATH = /^\/pentos\/v1\/human\/([0-9a-f]{64})$/;
+/** Public reads are open to any origin (the console runs elsewhere). */
+export const PUBLIC_HEADERS: Record<string, string> = { 'access-control-allow-origin': '*' };
+
+export function isPublicPath(path: string): boolean {
+  return path === DISCOVERY_PATH || PROOF_PATH.test(path) || HUMAN_USAGE_PATH.test(path);
+}
+
+export interface HumanUsage {
+  service_id: string;
+  did_hash: string;
+  window: string;
+  used: number;
+  quota: number;
+  remaining: number;
+  resets_at: number;
+}
 
 export interface PentosContext {
   serviceId: string;
@@ -383,7 +401,35 @@ export class PentosGuard {
       const p = await this.proof(Number(m[1]), m[2]!).catch(() => null);
       return p ? { status: 200, body: p } : { status: 404, body: { error: 'no_proof' } };
     }
+    const h = HUMAN_USAGE_PATH.exec(path);
+    if (h) {
+      const u = await this.humanUsage(h[1]!).catch(() => null);
+      return u ? { status: 200, body: u } : { status: 503, body: { error: 'store_unavailable' } };
+    }
     return null;
+  }
+
+  /**
+   * Units a human (did_hash) has used in the current per_human window. The
+   * same counts are published per epoch in receipts, so this reveals nothing new.
+   */
+  async humanUsage(didHashHex: string): Promise<HumanUsage> {
+    await this.ready();
+    const nowSecs = Math.floor(this.now() / 1000);
+    const hw = this.policy.per_human.window;
+    const hStart = windowStart(nowSecs, hw);
+    const key = `pentos:qh:${this.serviceId}:${didHashHex}:${hStart}`;
+    const { human } = await this.store!.peek(key, key);
+    const quota = this.policy.per_human.units;
+    return {
+      service_id: this.serviceId,
+      did_hash: didHashHex,
+      window: hw,
+      used: human,
+      quota,
+      remaining: Math.max(0, quota - human),
+      resets_at: hStart + WINDOW_SECS[hw],
+    };
   }
 
   /** GET /.well-known/pentos.json body (spec 11.9). */

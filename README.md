@@ -12,10 +12,10 @@ Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), on ME 
 |---|---|
 | M0 Setup: monorepo, toolchain, hello contract | Done on the local devnet (wasmvm 1.4). ME testnet pending RPC endpoint + funded deployer |
 | M1 Contract core | Done: T1 to T12 + extras pass; deployed and smoke-tested on the local devnet |
-| M2 Attestor + console Bind/Agents | Attestor done (unit + devnet e2e bind). Console not started |
+| M2 Attestor + console Bind/Agents | Attestor done (unit + devnet e2e bind). Console Bind/Agents done (devnet smoke in Chromium) |
 | M3 Gateway, SDK, TicketDrop A/B, swarm | Gateway + agent SDK done (unit, real-Redis atomicity, adapters, devnet e2e). TicketDrop/swarm in Phase 7 |
-| M4 Vault/PaySigned in relayer + Allowance | Relayer + SDK `pay()` done (unit + devnet: 50 concurrent pays, exactly 10 land). Allowance screen in Phase 6 |
-| M5 Receipts, reports, kill switch, MCP | Kill switch (websocket, ~0.1-0.5 s from broadcast on the devnet), receipts + proofs, reports, MCP server (stdio + Streamable HTTP) done |
+| M4 Vault/PaySigned in relayer + Allowance | Relayer + SDK `pay()` done (unit + devnet: 50 concurrent pays, exactly 10 land). Allowance screen done |
+| M5 Receipts, reports, kill switch, MCP | Kill switch (websocket, ~0.1-0.5 s from broadcast on the devnet), receipts + proofs, reports, MCP server (stdio + Streamable HTTP), console Usage (in-browser proof check) and Kill screens done |
 | M6 /live + README run records | Not started |
 
 ## Repository layout
@@ -29,7 +29,7 @@ packages/gateway/     @pentos/gateway: pipeline, policy hash, atomic Lua quota, 
 packages/mcp/         @pentos/mcp server (stdio + Streamable HTTP)
 services/attestor/    ME ID attestor (Fastify)
 services/relayer/     PaySigned relayer (Fastify): simulate, ordered broadcast, parsed contract errors
-apps/console/         Human console (Next.js)      (placeholder)
+apps/console/         Next.js console: Bind, Agents, Allowance, Usage, Kill switch
 apps/demo/            TicketDrop + swarm + /live   (placeholder)
 scripts/              keygen.ts, deploy.ts
 deployments/          testnet.json run records (written by deploy.ts)
@@ -164,6 +164,27 @@ Relayer choices the spec leaves open:
 ### Open items
 
 - **MEC decimals.** The demo amounts assume 6 decimals (0.01 MEC = 10000 umec). Set `PENTOS_MEC_DECIMALS` once confirmed, and derive amounts with `toBaseUnits`.
+
+## Console
+
+`apps/console` is the human's app (spec 14): Next.js App Router, Tailwind and CosmJS, dark, built for a 360 px screen in the ME Pass browser or desktop Keplr.
+
+| Screen | What it does |
+|---|---|
+| Bind | Shows the address being checked and its ME ID status; Bind or Refresh (attestor, then `BindPrincipal` / `RefreshBinding`) |
+| Agents | Keys generated in the browser, 1 to 50 per transaction, private keys shown once with an `agents.json` download; filter, edit, revoke |
+| Allowance | Vault and wallet balance, today's spend against the shared cap, deposit / withdraw / set cap, recent payments |
+| Usage | Reputation; per service: units used today vs quota, recent receipts, and "check mine", which verifies the gateway's Merkle proof in the browser against the on-chain root |
+| Kill | Active agent count, last kill switch, and the big red button (`RevokeAll`, with a confirm step) |
+
+Wallets: an injected ME Pass provider if present, Keplr or Leap otherwise, after `experimentalSuggestChain`. A mnemonic signer exists for the local devnet only (`NEXT_PUBLIC_PENTOS_DEV_SIGNER=1`) and is refused on `mechain_*` chain IDs. Configuration is in `apps/console/.env.example`.
+
+```bash
+pnpm --filter @pentos/console dev     # http://localhost:3100
+pnpm --filter @pentos/console e2e     # devnet smoke: bind, 3 agents, cap, deposit, usage, kill switch in Chromium at 360 px
+```
+
+Gateways serve `GET /pentos/v1/human/{did_hash}` (units used in the current window) and the discovery and proof routes with `Access-Control-Allow-Origin: *`, so the console can read them from the browser.
 
 ## MCP server
 
