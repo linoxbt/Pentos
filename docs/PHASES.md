@@ -25,17 +25,18 @@ Spec 6.3.1, 7.2, 9 (M2)
 - [x] Dev-only DID stub for the devnet (no DID module there), never used against ME Hub
 - [x] Tests (vitest + inject), bind end to end on the devnet
 
-## Phase 2: Agent SDK and gateway core  `[~]`
+## Phase 2: Agent SDK and gateway core  `[x]`
 Spec 6.3.3, 11.1-11.5, 11.8, 11.9, 12 (M3)
-- [ ] `@pentos/agent`: generate, fromKey, discover, signed fetch, status, quota
-- [ ] `@pentos/gateway`: header parse, freshness, replay cache, signature, registry cache, policy routes and scopes, reputation and binding checks
-- [ ] RFC 8785 policy hash; refuse to boot on mismatch with chain
-- [ ] Atomic Lua quota (shared human + per agent), usage accounting, response headers, error JSON
-- [ ] Redis adapter: Upstash REST in prod, local Redis for dev and tests
-- [ ] Express/Fastify/Next adapters, `/.well-known/pentos.json`
-- [ ] Atomicity test: 200 concurrent requests from 50 agents never exceed quota
+- [x] `@pentos/agent`: generate, fromKey, discover, signed fetch, status, quota
+- [x] `@pentos/gateway`: header parse, freshness, replay cache, signature, registry cache, policy routes and scopes, reputation and binding checks
+- [x] RFC 8785 policy hash; refuse to boot on mismatch with chain
+- [x] Atomic Lua quota (shared human + per agent), usage accounting, response headers, error JSON
+- [x] Redis adapter: Upstash REST in prod, local Redis for dev and tests
+- [x] Express/Fastify/Next adapters, `/.well-known/pentos.json`
+- [x] Atomicity test: 200 concurrent requests from 50 agents never exceed quota
+- [x] Devnet e2e: service registered on chain, real agents, quota shared per human, revoked agent refused
 
-## Phase 3: Vault payments and relayer  `[ ]`
+## Phase 3: Vault payments and relayer  `[~]`
 Spec 6.3.4, 10 (M4)
 - [ ] Relayer: shape checks, simulate, parsed contract errors, broadcast, per-agent mutex, sequence queue, balance alerts
 - [ ] SDK `pay()` with nonce from chain, retry once on BadNonce

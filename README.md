@@ -13,7 +13,7 @@ Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), on ME 
 | M0 Setup: monorepo, toolchain, hello contract | Done on the local devnet (wasmvm 1.4). ME testnet pending RPC endpoint + funded deployer |
 | M1 Contract core | Done: T1 to T12 + extras pass; deployed and smoke-tested on the local devnet |
 | M2 Attestor + console Bind/Agents | Attestor done (unit + devnet e2e bind). Console not started |
-| M3 Gateway, SDK, TicketDrop A/B, swarm | Not started |
+| M3 Gateway, SDK, TicketDrop A/B, swarm | Gateway + agent SDK done (unit, real-Redis atomicity, adapters, devnet e2e). TicketDrop/swarm in Phase 7 |
 | M4 Vault/PaySigned in relayer + Allowance | Contract side done; relayer not started |
 | M5 Receipts, reports, kill switch, MCP | Contract side done; gateway/MCP not started |
 | M6 /live + README run records | Not started |
@@ -24,8 +24,8 @@ Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), on ME 
 contracts/pentos/     CosmWasm contract (Rust): principals, agents, vault, services, receipts, reports
 contracts/hello/      M0 smoke-test counter contract
 packages/shared/      Canonical payloads + signing (TS), chain config, contract types, golden vectors
-packages/agent/       @pentos/agent SDK            (placeholder)
-packages/gateway/     @pentos/gateway middleware   (placeholder)
+packages/agent/       @pentos/agent SDK: keys, signed fetch, discover, status, quota
+packages/gateway/     @pentos/gateway: pipeline, policy hash, atomic Lua quota, Express/Fastify/Next adapters
 packages/mcp/         @pentos/mcp server           (placeholder)
 services/attestor/    ME ID attestor (Fastify)
 services/relayer/     PaySigned relayer            (placeholder)
@@ -92,7 +92,38 @@ Builders live in `packages/shared/src/payloads.ts` (TS) and `contracts/pentos/sr
 
 See [docs/DEVNET.md](docs/DEVNET.md): a local `wasmd` v0.43 (wasmvm 1.4) chain with prefix `me`, used for every end-to-end test until the ME testnet endpoints are confirmed. The build plan is in [docs/PHASES.md](docs/PHASES.md).
 
-### Where this differs from the spec
+## Gateway and agent SDK
+
+```ts
+import { createPentosGuard } from '@pentos/gateway';
+import { pentosExpress } from '@pentos/gateway/express';   // or /fastify, /next (withPentos)
+
+const guard = await createPentosGuard({            // throws if the policy hash differs from the chain
+  policy, chain: { chainId, rpc }, contract,
+  redis: { url: UPSTASH_REDIS_REST_URL, token: UPSTASH_REDIS_REST_TOKEN }, // or { url: 'redis://...' }
+});
+app.use(pentosExpress(guard));                     // before body parsers; serves /.well-known/pentos.json
+// handlers read req.pentos = { didHash, agent, scopes, remaining, resetsAt, reputation, ... }
+```
+
+```ts
+import { PentosAgent } from '@pentos/agent';
+const agent = PentosAgent.fromKey(process.env.PENTOS_AGENT_KEY!, { rpc, contract });
+await agent.fetch('https://svc/tickets', { method: 'POST', body: JSON.stringify({ qty: 1 }) }); // throws PentosError on 4xx/503 codes
+await agent.quota('https://svc');                  // { remaining, resetsAt }, consumes nothing
+```
+
+Tests: `pnpm --filter @pentos/gateway test` (every error code, boot check, Express/Fastify over HTTP, and 200 concurrent requests from 50 agents against a real `redis-server`), and `pnpm --filter @pentos/gateway e2e` on the devnet. Error codes are documented in [docs/ERRORS.md](docs/ERRORS.md).
+
+Gateway choices the spec leaves open:
+
+- **Signature before replay.** The pipeline verifies the signature before `SET NX` on the nonce (spec 11.1 lists replay first), so forged requests cannot burn an agent's nonces or fill Redis.
+- **Quota probe.** `HEAD /pentos/v1/quota` (any HEAD on a route the policy does not cover) is a signed probe that returns `204` with the quota headers and consumes nothing; `PentosAgent.quota()` uses it. Errors on HEAD carry the code in `X-Pentos-Error`.
+- **Lua script** is the spec 11.4 script, extended to return the agent counter too and to skip the writes when the cost is 0 (cost-0 reads keep working after the quota runs out).
+- **Fail closed.** A cached registry entry is served for at most 30 s past its TTL while the chain is unreachable, then `503 registry_unavailable`. An evicted entry (revoke event) is never served stale.
+- **Route keys** support `:param` segments and a trailing `/*`. Scopes and service ids use the contract's character rules so any valid policy can be registered.
+
+### Where the contract differs from the spec
 
 - **`agent_count` counts agents valid at the current epoch.** `RevokeAgent` decrements it and `RevokeAll` resets it to 0. Otherwise a human who re-runs the demo hits `max_agents_per_principal` after two rounds of 50.
 - **`AddressAlreadyBound` error (new).** An address already bound to one DID can't bind a second one.
