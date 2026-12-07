@@ -3,6 +3,7 @@ import {
   PENTOS_HEADERS,
   bodyHashHex,
   generateKey,
+  payPayload,
   pubkeyFromPrivate,
   randomNonceHex,
   requestPayload,
@@ -26,6 +27,8 @@ export interface PentosOpts {
   fetch?: typeof fetch;
   /** milliseconds clock, for tests */
   now?: () => number;
+  /** override the contract Agent query (tests, custom transports) */
+  queryAgent?: (pubkeyHex: string) => Promise<AgentView>;
 }
 
 export class PentosError extends Error {
@@ -188,6 +191,7 @@ export class PentosAgent {
 
   /** The contract's Agent query for this key. */
   async status(): Promise<AgentView> {
+    if (this.#opts.queryAgent) return this.#opts.queryAgent(this.pubkeyHex);
     const rpc = this.#opts.rpc ?? env('PENTOS_RPC');
     const contract = this.#opts.contract ?? env('PENTOS_CONTRACT');
     if (!rpc || !contract) throw new Error('status() needs opts.rpc and opts.contract (or PENTOS_RPC / PENTOS_CONTRACT)');
@@ -200,9 +204,39 @@ export class PentosAgent {
     }
   }
 
-  /** Vault payment through the relayer. Implemented in Phase 3. */
-  async pay(_p: { to: string; amount: string; expiresInSecs?: number }): Promise<{ txHash: string }> {
-    throw new Error('pay() is not implemented yet (Phase 3: relayer)');
+  /**
+   * Pay from the human's vault through a relayer (spec 6.3.4, 12). Signs
+   * pentos/pay/v1|... with nonce = status().nonce + 1, posts it, and retries once
+   * with a fresh nonce on BadNonce. Throws PentosError { status, code } where code
+   * is the contract error (HumanCapExceeded, AgentCapExceeded, ...) or a relayer code.
+   */
+  async pay(p: { to: string; amount: string | bigint; expiresInSecs?: number }): Promise<{ txHash: string; height: number }> {
+    const relayer = this.#opts.relayerUrl ?? env('PENTOS_RELAYER_URL');
+    const chainId = this.#opts.chainId ?? env('PENTOS_CHAIN_ID');
+    const contract = this.#opts.contract ?? env('PENTOS_CONTRACT');
+    if (!relayer || !chainId || !contract) {
+      throw new Error('pay() needs relayerUrl, chainId and contract (opts or PENTOS_RELAYER_URL / PENTOS_CHAIN_ID / PENTOS_CONTRACT)');
+    }
+    const amount = String(p.amount);
+    if (!/^[1-9][0-9]*$/.test(amount)) throw new TypeError('amount must be a positive integer in base units (umec)');
+    const ttl = p.expiresInSecs ?? 120;
+    for (let attempt = 0; ; attempt++) {
+      const nonce = (await this.status()).nonce + 1;
+      const expiry = this.nowSecs() + ttl;
+      const sig = signPayload(
+        this.#sk,
+        payPayload({ chainId, contract, agentPubkey: this.pubkeyHex, to: p.to, amount, nonce, expiry }),
+      );
+      const res = await this.f(new URL('/v1/pay', relayer), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ agent_pubkey: this.pubkeyHex, to: p.to, amount, nonce, expiry, sig }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { tx_hash?: string; height?: number; reason?: string };
+      if (res.ok && body.tx_hash) return { txHash: body.tx_hash, height: body.height ?? 0 };
+      if (attempt === 0 && body.reason === 'BadNonce') continue;
+      throw new PentosError(res.status, body.reason ?? `http_${res.status}`, undefined, undefined, body);
+    }
   }
 }
 

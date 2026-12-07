@@ -1,8 +1,37 @@
 {
   "name": "@pentos/relayer",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
-  "description": "M4: simulate + broadcast agent-signed PaySigned intents (spec 10). Not started.",
+  "description": "Submits agent-signed PaySigned intents and pays the gas (spec 10). Permissionless and untrusted.",
   "license": "MIT",
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@cosmjs/amino": "^0.38.1",
+    "@cosmjs/cosmwasm-stargate": "^0.38.1",
+    "@cosmjs/proto-signing": "^0.38.1",
+    "@cosmjs/stargate": "^0.38.1",
+    "@fastify/cors": "^11.4.3",
+    "@fastify/rate-limit": "^10.3.0",
+    "@pentos/shared": "workspace:*",
+    "bech32": "^2.0.0",
+    "cosmjs-types": "^0.11.0",
+    "dotenv": "^16.6.1",
+    "fastify": "^5.12.8",
+    "p-queue": "^10.0.0"
+  },
+  "devDependencies": {
+    "@pentos/agent": "workspace:*",
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  },
+  "main": "./src/index.ts",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "dev": "tsx watch src/index.ts",
+    "test": "vitest run",
+    "e2e": "PENTOS_E2E=1 vitest run test/devnet.e2e.test.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  }
 }

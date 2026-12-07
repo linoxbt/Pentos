@@ -14,7 +14,7 @@ Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), on ME 
 | M1 Contract core | Done: T1 to T12 + extras pass; deployed and smoke-tested on the local devnet |
 | M2 Attestor + console Bind/Agents | Attestor done (unit + devnet e2e bind). Console not started |
 | M3 Gateway, SDK, TicketDrop A/B, swarm | Gateway + agent SDK done (unit, real-Redis atomicity, adapters, devnet e2e). TicketDrop/swarm in Phase 7 |
-| M4 Vault/PaySigned in relayer + Allowance | Contract side done; relayer not started |
+| M4 Vault/PaySigned in relayer + Allowance | Relayer + SDK `pay()` done (unit + devnet: 50 concurrent pays, exactly 10 land). Allowance screen in Phase 6 |
 | M5 Receipts, reports, kill switch, MCP | Contract side done; gateway/MCP not started |
 | M6 /live + README run records | Not started |
 
@@ -28,7 +28,7 @@ packages/agent/       @pentos/agent SDK: keys, signed fetch, discover, status, q
 packages/gateway/     @pentos/gateway: pipeline, policy hash, atomic Lua quota, Express/Fastify/Next adapters
 packages/mcp/         @pentos/mcp server           (placeholder)
 services/attestor/    ME ID attestor (Fastify)
-services/relayer/     PaySigned relayer            (placeholder)
+services/relayer/     PaySigned relayer (Fastify): simulate, ordered broadcast, parsed contract errors
 apps/console/         Human console (Next.js)      (placeholder)
 apps/demo/            TicketDrop + swarm + /live   (placeholder)
 scripts/              keygen.ts, deploy.ts
@@ -122,6 +122,24 @@ Gateway choices the spec leaves open:
 - **Lua script** is the spec 11.4 script, extended to return the agent counter too and to skip the writes when the cost is 0 (cost-0 reads keep working after the quota runs out).
 - **Fail closed.** A cached registry entry is served for at most 30 s past its TTL while the chain is unreachable, then `503 registry_unavailable`. An evicted entry (revoke event) is never served stale.
 - **Route keys** support `:param` segments and a trailing `/*`. Scopes and service ids use the contract's character rules so any valid policy can be registered.
+
+## Relayer
+
+`POST /v1/pay {agent_pubkey, to, amount, nonce, expiry, sig}` returns `200 {tx_hash, height, gas_used}`, `400 {reason}` with the contract error (`HumanCapExceeded`, `BadNonce`, `AgentCapExceeded`, ...) or `invalid_intent {field}`, `429` (`rate_limited`, `agent_busy`), `502 chain_unavailable` or `504 tx_timeout`. `GET /v1/status` returns `{relayer_address, balance_umec, chain_id}`. Agents call it through `PentosAgent.pay({ to, amount })`, which reads the nonce from the chain and retries once on `BadNonce`.
+
+```bash
+PENTOS_ENV_FILE=../../.env.devnet pnpm --filter @pentos/relayer start   # local devnet
+pnpm --filter @pentos/relayer e2e                                       # 50 agents vs a 0.1 MEC cap
+```
+
+Measured on the devnet: 50 concurrent pays from 50 agents of one human finish in about 1.5 s, within one or two blocks: 10 land and 40 return `HumanCapExceeded`.
+
+Relayer choices the spec leaves open:
+
+- **Simulator account.** The SDK 0.47 ante handler checks the signer's sequence during simulation against check state, which moves with every pending relayer tx, so simulating as the relayer while it broadcasts fails with `account sequence mismatch`. Simulations run as a second key from the same mnemonic (HD index 1), which never sends and is created on-chain with 1 umec at boot. `PaySigned` does not depend on the sender, so gas and contract checks are identical, and simulation stays parallel. Only signing and `broadcast_tx_sync` go through the single p-queue, with a locally tracked sequence (resynced on mismatch or timeout).
+- **Simulation sees the last block only** (CheckTx does not run wasm). When 50 pays race, intents that pass simulation in the same block still revert on-chain with `HumanCapExceeded`; the relayer waits for the block and returns that error with the `tx_hash`. The relayer pays gas for those, which the spec's demo note expects.
+- **Local signature check** before simulating, so forged or malformed intents never reach the chain.
+- **Per-agent mutex** holds until the tx is in a block, so an agent's next intent simulates against its updated nonce. More than 5 intents waiting behind one agent get `429 agent_busy`.
 
 ### Where the contract differs from the spec
 

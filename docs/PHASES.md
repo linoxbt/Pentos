@@ -36,13 +36,13 @@ Spec 6.3.3, 11.1-11.5, 11.8, 11.9, 12 (M3)
 - [x] Atomicity test: 200 concurrent requests from 50 agents never exceed quota
 - [x] Devnet e2e: service registered on chain, real agents, quota shared per human, revoked agent refused
 
-## Phase 3: Vault payments and relayer  `[~]`
+## Phase 3: Vault payments and relayer  `[x]`
 Spec 6.3.4, 10 (M4)
-- [ ] Relayer: shape checks, simulate, parsed contract errors, broadcast, per-agent mutex, sequence queue, balance alerts
-- [ ] SDK `pay()` with nonce from chain, retry once on BadNonce
-- [ ] Devnet test: 50 concurrent pays vs 0.1 MEC cap, exactly 10 succeed
+- [x] Relayer: shape checks, simulate, parsed contract errors, broadcast, per-agent mutex, sequence queue, balance alerts
+- [x] SDK `pay()` with nonce from chain, retry once on BadNonce
+- [x] Devnet test: 50 concurrent pays vs 0.1 MEC cap, exactly 10 succeed
 
-## Phase 4: Kill switch, receipts, reports  `[ ]`
+## Phase 4: Kill switch, receipts, reports  `[~]`
 Spec 6.3.5, 6.3.6, 11.5-11.7 (M5)
 - [ ] CometBFT websocket subscription, event-driven cache eviction, 2 s poll fallback, fail closed after 30 s
 - [ ] Epoch receipts: Merkle tree (sorted leaves, sortPairs), SubmitReceipt, leaves stored, proof endpoint
