@@ -1,0 +1,154 @@
+/**
+ * Upload + instantiate on ME Hub with CosmJS (spec 20, steps 3 and 5).
+ *
+ *   pnpm chain:hello    # M0 smoke test: upload, instantiate, execute once, query
+ *   pnpm chain:deploy   # upload + instantiate pentos, write deployments/testnet.json and .env
+ *
+ * Optional: --wasm <path> to override artifacts/<name>.wasm (optimizer output).
+ *
+ * Needs in .env: PENTOS_RPC, DEPLOYER_MNEMONIC, and for pentos also
+ * ATTESTOR_PRIVATE_KEY or ATTESTOR_PUBKEY_HEX (and optionally ADMIN_ADDRESS).
+ */
+import 'dotenv/config';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { SigningCosmWasmClient } from '@cosmjs/cosmwasm-stargate';
+import { DirectSecp256k1HdWallet } from '@cosmjs/proto-signing';
+import { GasPrice } from '@cosmjs/stargate';
+import { chainFromEnv, pubkeyFromPrivate, requireEndpoints, type InstantiateMsg } from '@pentos/shared';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const DEPLOYMENTS = resolve(ROOT, 'deployments/testnet.json');
+const ENV_FILE = resolve(ROOT, '.env');
+/** ME SDK fee policy: gas limit = simulated x 1.5 (spec 7.1). */
+const GAS_MULTIPLIER = 1.5;
+
+type Target = 'hello' | 'pentos';
+
+function arg(name: string): string | undefined {
+  const i = process.argv.indexOf(name);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+}
+
+function need(name: string): string {
+  const v = process.env[name];
+  if (!v) throw new Error(`${name} is not set (see .env.example)`);
+  return v;
+}
+
+function txLink(hash: string): string {
+  const base = process.env.PENTOS_EXPLORER_TX_URL;
+  return base ? `${base}${hash}` : hash;
+}
+
+function readDeployments(): Record<string, any> {
+  return existsSync(DEPLOYMENTS) ? JSON.parse(readFileSync(DEPLOYMENTS, 'utf8')) : {};
+}
+
+function writeDeployments(update: Record<string, unknown>): void {
+  mkdirSync(dirname(DEPLOYMENTS), { recursive: true });
+  const next = { ...readDeployments(), ...update, updated_at: new Date().toISOString() };
+  writeFileSync(DEPLOYMENTS, JSON.stringify(next, null, 2) + '\n');
+}
+
+function upsertEnv(values: Record<string, string>): void {
+  let text = existsSync(ENV_FILE) ? readFileSync(ENV_FILE, 'utf8') : '';
+  for (const [k, v] of Object.entries(values)) {
+    const line = `${k}=${v}`;
+    const re = new RegExp(`^${k}=.*$`, 'm');
+    text = re.test(text) ? text.replace(re, line) : `${text.replace(/\n?$/, '\n')}${line}\n`;
+  }
+  writeFileSync(ENV_FILE, text);
+}
+
+function attestorPubkeyBase64(): string {
+  const hex = process.env.ATTESTOR_PUBKEY_HEX || pubkeyFromPrivate(need('ATTESTOR_PRIVATE_KEY'));
+  if (!/^0[23][0-9a-f]{64}$/i.test(hex)) throw new Error('attestor pubkey must be 33-byte compressed hex');
+  return Buffer.from(hex, 'hex').toString('base64');
+}
+
+async function main(): Promise<void> {
+  const target = process.argv[2] as Target;
+  if (target !== 'hello' && target !== 'pentos') {
+    throw new Error('usage: tsx scripts/deploy.ts <hello|pentos> [--wasm path]');
+  }
+  const cfg = chainFromEnv();
+  requireEndpoints(cfg, ['rpc']);
+
+  const wasmPath = resolve(ROOT, arg('--wasm') ?? `artifacts/${target}.wasm`);
+  if (!existsSync(wasmPath)) {
+    throw new Error(`${wasmPath} not found. Run "pnpm build:contract" (optimizer 0.17.0) first.`);
+  }
+  const wasm = readFileSync(wasmPath);
+
+  const wallet = await DirectSecp256k1HdWallet.fromMnemonic(need('DEPLOYER_MNEMONIC'), { prefix: cfg.prefix });
+  const [account] = await wallet.getAccounts();
+  if (!account) throw new Error('no account derived from DEPLOYER_MNEMONIC');
+  const sender = account.address;
+
+  // [CONFIRM] If ME Hub uses a non-standard account type, CosmJS needs a custom
+  // accountParser here. Log one raw account query in week 1 and adjust.
+  const client = await SigningCosmWasmClient.connectWithSigner(cfg.rpc, wallet, {
+    gasPrice: GasPrice.fromString(cfg.gasPrice),
+  });
+  const chainId = await client.getChainId();
+  if (chainId !== cfg.chainId) throw new Error(`RPC is on ${chainId}, expected ${cfg.chainId}`);
+  const balance = await client.getBalance(sender, cfg.denom);
+  console.log(`deployer ${sender} on ${chainId}: ${balance.amount} ${balance.denom}`);
+  console.log(`uploading ${wasmPath} (${wasm.length} bytes)...`);
+
+  const upload = await client.upload(sender, wasm, GAS_MULTIPLIER, `pentos ${target}`);
+  console.log(`  code_id ${upload.codeId}  store tx ${txLink(upload.transactionHash)}`);
+
+  if (target === 'hello') {
+    const inst = await client.instantiate(sender, upload.codeId, { count: 0 }, 'pentos-hello', GAS_MULTIPLIER);
+    console.log(`  contract ${inst.contractAddress}  instantiate tx ${txLink(inst.transactionHash)}`);
+    const exec = await client.execute(sender, inst.contractAddress, { increment: {} }, GAS_MULTIPLIER);
+    console.log(`  increment tx ${txLink(exec.transactionHash)}`);
+    const res = (await client.queryContractSmart(inst.contractAddress, { get_count: {} })) as { count: number };
+    if (res.count !== 1) throw new Error(`smoke test failed: expected count 1, got ${res.count}`);
+    console.log('M0 smoke test passed: upload, instantiate, execute and query all work on ME Hub.');
+    writeDeployments({
+      chain_id: chainId,
+      hello: {
+        code_id: upload.codeId,
+        contract: inst.contractAddress,
+        txs: { store: upload.transactionHash, instantiate: inst.transactionHash, execute: exec.transactionHash },
+      },
+    });
+    return;
+  }
+
+  const admin = process.env.ADMIN_ADDRESS || sender;
+  const msg: InstantiateMsg = {
+    admin,
+    attestor_pubkey: attestorPubkeyBase64(),
+    denom: cfg.denom,
+    epoch_secs: 600,
+    bind_ttl_max_secs: 604_800,
+    max_agents_per_principal: 100,
+  };
+  const inst = await client.instantiate(sender, upload.codeId, msg, 'pentos-v1', GAS_MULTIPLIER, { admin });
+  console.log(`  contract ${inst.contractAddress}  instantiate tx ${txLink(inst.transactionHash)}`);
+
+  const prev = readDeployments().pentos ?? {};
+  writeDeployments({
+    chain_id: chainId,
+    pentos: {
+      code_id: upload.codeId,
+      contract: inst.contractAddress,
+      admin,
+      instantiate_msg: msg,
+      // Run records for the submission: add one tx hash per message type as the demo runs.
+      txs: { ...(prev.txs ?? {}), store: upload.transactionHash, instantiate: inst.transactionHash },
+    },
+  });
+  upsertEnv({ PENTOS_CONTRACT: inst.contractAddress, PENTOS_CODE_ID: String(upload.codeId) });
+  console.log(`wrote ${DEPLOYMENTS} and PENTOS_CONTRACT / PENTOS_CODE_ID to .env`);
+}
+
+main().catch((err) => {
+  console.error(err instanceof Error ? err.message : err);
+  process.exit(1);
+});
