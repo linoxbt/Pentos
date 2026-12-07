@@ -1,8 +1,34 @@
 {
   "name": "@pentos/mcp",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
-  "description": "M5: MCP server wrapping the agent SDK (spec 13). Not started.",
+  "description": "Pentos MCP server: any MCP client becomes a Pentos agent; the server holds the key (spec 13)",
   "license": "MIT",
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@pentos/agent": "workspace:*",
+    "@pentos/shared": "workspace:*",
+    "dotenv": "^16.6.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@pentos/gateway": "workspace:*",
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "pentos-mcp": "./src/stdio.ts"
+  },
+  "scripts": {
+    "start": "tsx src/stdio.ts",
+    "start:http": "tsx src/serve-http.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  }
 }

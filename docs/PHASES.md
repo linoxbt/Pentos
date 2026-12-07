@@ -50,13 +50,13 @@ Spec 6.3.5, 6.3.6, 11.5-11.7 (M5)
 - [x] Devnet test: revocation refused at the gateway in under 5 s (measured 80-540 ms from broadcast, via websocket)
 - [x] Devnet test: receipt on-chain, proof verifies against the on-chain root; report counted only for a verified service, once per day
 
-## Phase 5: Pentos MCP server  `[~]`
+## Phase 5: Pentos MCP server  `[x]`
 Spec 13 (M5)
-- [ ] Tools: pentos_whoami, pentos_discover, pentos_fetch, pentos_quota, pentos_pay
-- [ ] stdio and Streamable HTTP transports; key from env, never returned; PENTOS_ALLOWED_HOSTS
-- [ ] Tests through an MCP client; pay refused without the scope
+- [x] Tools: pentos_whoami, pentos_discover, pentos_fetch, pentos_quota, pentos_pay
+- [x] stdio and Streamable HTTP transports; key from env, never returned; PENTOS_ALLOWED_HOSTS
+- [x] Tests through an MCP client; pay refused without the scope
 
-## Phase 6: Console  `[ ]`
+## Phase 6: Console  `[~]`
 Spec 6.3.1-6.3.2, 14 (M2-M5 UI)
 - [ ] Next.js App Router, Tailwind, mobile-first 360 px, dark
 - [ ] Keplr suggest chain, injected-provider detection, checked address shown

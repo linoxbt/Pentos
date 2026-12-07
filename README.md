@@ -15,7 +15,7 @@ Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), on ME 
 | M2 Attestor + console Bind/Agents | Attestor done (unit + devnet e2e bind). Console not started |
 | M3 Gateway, SDK, TicketDrop A/B, swarm | Gateway + agent SDK done (unit, real-Redis atomicity, adapters, devnet e2e). TicketDrop/swarm in Phase 7 |
 | M4 Vault/PaySigned in relayer + Allowance | Relayer + SDK `pay()` done (unit + devnet: 50 concurrent pays, exactly 10 land). Allowance screen in Phase 6 |
-| M5 Receipts, reports, kill switch, MCP | Kill switch (websocket, ~0.1-0.5 s from broadcast on the devnet), receipts + proofs, reports done. MCP in Phase 5 |
+| M5 Receipts, reports, kill switch, MCP | Kill switch (websocket, ~0.1-0.5 s from broadcast on the devnet), receipts + proofs, reports, MCP server (stdio + Streamable HTTP) done |
 | M6 /live + README run records | Not started |
 
 ## Repository layout
@@ -26,7 +26,7 @@ contracts/hello/      M0 smoke-test counter contract
 packages/shared/      Canonical payloads + signing (TS), chain config, contract types, golden vectors
 packages/agent/       @pentos/agent SDK: keys, signed fetch, discover, status, quota
 packages/gateway/     @pentos/gateway: pipeline, policy hash, atomic Lua quota, Express/Fastify/Next adapters
-packages/mcp/         @pentos/mcp server           (placeholder)
+packages/mcp/         @pentos/mcp server (stdio + Streamable HTTP)
 services/attestor/    ME ID attestor (Fastify)
 services/relayer/     PaySigned relayer (Fastify): simulate, ordered broadcast, parsed contract errors
 apps/console/         Human console (Next.js)      (placeholder)
@@ -164,6 +164,32 @@ Relayer choices the spec leaves open:
 ### Open items
 
 - **MEC decimals.** The demo amounts assume 6 decimals (0.01 MEC = 10000 umec). Set `PENTOS_MEC_DECIMALS` once confirmed, and derive amounts with `toBaseUnits`.
+
+## MCP server
+
+`@pentos/mcp` turns any MCP client into a Pentos agent (spec 13). The server holds the agent key; the model only calls tools.
+
+| Tool | Does |
+|---|---|
+| `pentos_whoami` | pubkey, owner, did_hash prefix, scopes, valid + reason (read-only) |
+| `pentos_discover {base_url}` | the service's `/.well-known/pentos.json` |
+| `pentos_fetch {url, method, headers?, body?}` | signed request; `{status, headers, body}` (16 KB max), Pentos refusals in `pentos_error` |
+| `pentos_quota {base_url}` | `{remaining, resets_at}` without consuming |
+| `pentos_pay {to, amount_umec, memo?}` | pays through the relayer, only with the `pay` scope |
+
+There are no register, revoke, update or withdraw tools: those need the human's signature, so a model can never widen its own permissions. Requests go only to hosts in `PENTOS_ALLOWED_HOSTS` (`host`, `host:port`, or `*.domain`), and the model cannot set `X-Pentos-*` headers.
+
+```bash
+# stdio (Claude Code, Claude Desktop, ...)
+claude mcp add pentos -e PENTOS_AGENT_KEY=<hex> -e PENTOS_RPC=http://127.0.0.1:26657 \
+  -e PENTOS_CONTRACT=me1... -e PENTOS_CHAIN_ID=pentos-devnet-1 -e PENTOS_RELAYER_URL=http://127.0.0.1:8788 \
+  -e PENTOS_ALLOWED_HOSTS=localhost:3000 -- pnpm --dir packages/mcp exec tsx src/stdio.ts
+
+# Streamable HTTP at /mcp (port 8790); off loopback it needs PENTOS_MCP_TOKEN (Authorization: Bearer)
+PENTOS_MCP_TOKEN=... pnpm --filter @pentos/mcp start:http
+```
+
+The key is read from `PENTOS_AGENT_KEY` and is never returned by a tool or written to a log; stdio logs go to stderr.
 
 ## License
 
