@@ -5,3 +5,6 @@ export * from './registry';
 export { guardFetchRequest, withHeaders } from './adapters/web';
 export { withPentos, pentosDiscovery, type PentosRequest } from './adapters/next';
 export { pentosExpress } from './adapters/express';
+export * from './watcher';
+export * from './receipts';
+export * from './operator';

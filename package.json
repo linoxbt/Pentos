@@ -23,7 +23,8 @@
     "check:wasm": "cosmwasm-check target/wasm32-unknown-unknown/release/pentos.wasm target/wasm32-unknown-unknown/release/hello.wasm --available-capabilities iterator,staking,stargate,cosmwasm_1_1,cosmwasm_1_2,cosmwasm_1_3,cosmwasm_1_4",
     "devnet": "bash scripts/devnet.sh",
     "devnet:hello": "PENTOS_ENV_FILE=.env.devnet tsx scripts/deploy.ts hello",
-    "devnet:deploy": "PENTOS_ENV_FILE=.env.devnet tsx scripts/deploy.ts pentos"
+    "devnet:deploy": "PENTOS_ENV_FILE=.env.devnet tsx scripts/deploy.ts pentos",
+    "e2e": "pnpm --workspace-concurrency=1 -r --if-present e2e"
   },
   "devDependencies": {
     "@cosmjs/cosmwasm-stargate": "^0.38.1",

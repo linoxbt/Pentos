@@ -64,6 +64,12 @@ importers:
       '@cosmjs/cosmwasm-stargate':
         specifier: ^0.38.1
         version: 0.38.1
+      '@cosmjs/tendermint-rpc':
+        specifier: ^0.38.1
+        version: 0.38.1
+      '@noble/hashes':
+        specifier: ^2.5.0
+        version: 2.5.0
       '@pentos/shared':
         specifier: workspace:*
         version: link:../shared
@@ -76,6 +82,12 @@ importers:
       ioredis:
         specifier: ^6.1.1
         version: 6.1.1
+      merkletreejs:
+        specifier: ^0.6.0
+        version: 0.6.0
+      p-queue:
+        specifier: ^10.0.0
+        version: 10.0.0
     devDependencies:
       '@cosmjs/proto-signing':
         specifier: ^0.38.1
@@ -92,6 +104,9 @@ importers:
       '@types/node':
         specifier: ^22.10.0
         version: 22.20.7
+      cosmjs-types:
+        specifier: ^0.11.0
+        version: 0.11.0
       dotenv:
         specifier: ^16.6.1
         version: 16.6.1
@@ -742,6 +757,9 @@ packages:
     resolution: {integrity: sha512-Ifk1KcLrxaGt1occQagQNFNNOqRt1LFuehEnHHzB8Z6cRgIxRU1TBaiIsUiCdA+gy5PL7Y1IX31DNKkRmxtXjQ==}
     engines: {node: '>=18'}
 
+  buffer-reverse@1.0.1:
+    resolution: {integrity: sha512-M87YIUBsZ6N924W57vDwT/aOu8hw7ZgdByz6ijksLjmHJELBASmYTTlNHRgjE+pTsT9oJXGaDSgqqwfdHotDUg==}
+
   bytes@3.1.2:
     resolution: {integrity: sha512-/Nf7TyzTx6S3yRJObOAV7956r8cr2+Oj8AC5dt8wSP3BQAoeX58NoHyCU8P8zGkNXStjTSi6fzO6F0pBdcYbEg==}
     engines: {node: '>= 0.8'}
@@ -794,6 +812,10 @@ packages:
   cosmjs-types@0.11.0:
     resolution: {integrity: sha512-kDSkgHpRTrg1413jCNehT3P21+EBxZWFMBr9JEzVfmPiNdtuwAoLAkCYo7c7i/pTakAwyHsXbxOg8kkD+AN33w==}
     engines: {node: '>=20.19'}
+
+  crypto-js@4.2.0:
+    resolution: {integrity: sha512-KALDyEYgpY+Rlob/iriUtjV6d5Eq+Y191A5g4UqLAi8CyGP9N1+FdVbkc1SxKc2r4YAYqG8JzO2KGL+AizD70Q==}
+    deprecated: Active development of CryptoJS has been discontinued. This library is no longer maintained.
 
   debug@4.4.3:
     resolution: {integrity: sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==}
@@ -1034,6 +1056,10 @@ packages:
   merge-descriptors@2.0.0:
     resolution: {integrity: sha512-Snk314V5ayFLhp3fkUREub6WtjBfPdCPY1Ln8/8munuLuiYhsABgBVWsozAG+MWMbVEvcdcpbi9R7ww22l9Q3g==}
     engines: {node: '>=18'}
+
+  merkletreejs@0.6.0:
+    resolution: {integrity: sha512-cyiratjG7fyHsa4DVfYVPxcoAh3zmUuOPItIfZex8f0pUVptNEmiiTOoeS0JnDDTWy+n3FKnI0K1gCzti7rGMg==}
+    engines: {node: '>= 7.6.0'}
 
   mime-db@1.54.0:
     resolution: {integrity: sha512-aU5EJuIN2WDemCcAp2vFBfp/m4EAhWJnUNSSw0ixs7/kXbd6Pg64EmwJkNdFhB8aWt1sH2CTXrLxo/iAGV3oPQ==}
@@ -1284,6 +1310,10 @@ packages:
 
   toidentifier@1.0.1:
     resolution: {integrity: sha512-o5sSPKEkg/DIQNmH43V0/uerLrpzVedkUh8tGNvaeXpfpuwjKenlSox/2O/BTlZUtEe+JG7s5YhEz608PlAHRA==}
+    engines: {node: '>=0.6'}
+
+  treeify@1.1.0:
+    resolution: {integrity: sha512-1m4RA7xVAJrSGrrXGs0L3YTwyvBs2S8PbRHaLZAkFw7JR8oIFwYtysxlBZhYIa7xSyiYJKZ3iGrrk55cGA3i9A==}
     engines: {node: '>=0.6'}
 
   tsx@4.23.15:
@@ -1883,6 +1913,8 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  buffer-reverse@1.0.1: {}
+
   bytes@3.1.2: {}
 
   cac@6.7.14: {}
@@ -1920,6 +1952,8 @@ snapshots:
   cookie@2.0.2: {}
 
   cosmjs-types@0.11.0: {}
+
+  crypto-js@4.2.0: {}
 
   debug@4.4.3:
     dependencies:
@@ -2214,6 +2248,12 @@ snapshots:
 
   merge-descriptors@2.0.0: {}
 
+  merkletreejs@0.6.0:
+    dependencies:
+      buffer-reverse: 1.0.1
+      crypto-js: 4.2.0
+      treeify: 1.1.0
+
   mime-db@1.54.0: {}
 
   mime-types@3.0.2:
@@ -2476,6 +2516,8 @@ snapshots:
   toad-cache@3.7.4: {}
 
   toidentifier@1.0.1: {}
+
+  treeify@1.1.0: {}
 
   tsx@4.23.15:
     dependencies:

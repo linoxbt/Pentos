@@ -6,6 +6,8 @@ export interface ChainReader {
   agent(pubkeyHex: string): Promise<AgentView | null>;
   reputation(owner: string): Promise<ReputationView>;
   service(serviceId: string): Promise<ServiceView | null>;
+  /** contract config (epoch_secs is checked against the receipt epoch at boot) */
+  config?(): Promise<{ epoch_secs: number; admin: string }>;
 }
 
 export class RegistryUnavailableError extends Error {
@@ -51,6 +53,10 @@ export class CosmWasmChainReader implements ChainReader {
 
   service(serviceId: string): Promise<ServiceView | null> {
     return this.q<ServiceView | null>({ service: { service_id: serviceId } });
+  }
+
+  config(): Promise<{ epoch_secs: number; admin: string }> {
+    return this.q({ config: {} });
   }
 }
 
@@ -128,6 +134,22 @@ export class RegistryCache {
     return this.cached('r', this.reps, owner, () => this.reader.reputation(owner));
   }
 
+  /** Store a freshly read view (polling fallback). */
+  put(pubkeyHex: string, view: AgentView | null): void {
+    this.agents.set(pubkeyHex.toLowerCase(), { value: view, at: this.now() });
+  }
+
+  /** Agents that made a request within the last `windowMs`. */
+  activeSince(windowMs: number): string[] {
+    const cutoff = this.now() - windowMs;
+    const out: string[] = [];
+    for (const [pk, t] of this.active) {
+      if (t >= cutoff) out.push(pk);
+      else this.active.delete(pk);
+    }
+    return out;
+  }
+
   evictAgent(pubkeyHex: string): void {
     this.agents.delete(pubkeyHex.toLowerCase());
   }
@@ -136,6 +158,10 @@ export class RegistryCache {
   evictOwner(owner: string): void {
     for (const [pk, e] of this.agents) if (e.value?.owner === owner) this.agents.delete(pk);
     this.reps.delete(owner);
+  }
+
+  clearReputations(): void {
+    this.reps.clear();
   }
 
   clear(): void {

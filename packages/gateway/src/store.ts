@@ -53,6 +53,9 @@ export interface PentosStore {
   /** HINCRBY key field by, then EXPIRE key ttl. */
   account(key: string, field: string, by: number, ttlSecs: number): Promise<void>;
   hgetall(key: string): Promise<Record<string, string>>;
+  /** SET key value EX ttl */
+  put(key: string, value: string, ttlSecs: number): Promise<void>;
+  get(key: string): Promise<string | null>;
   close?(): Promise<void>;
 }
 
@@ -77,6 +80,8 @@ interface IoRedisLike {
   mget(...keys: string[]): Promise<Array<string | null>>;
   multi(): { hincrby(k: string, f: string, n: number): unknown; expire(k: string, s: number): unknown; exec(): Promise<unknown> };
   hgetall(key: string): Promise<Record<string, string>>;
+  setex(key: string, secs: number, value: string): Promise<unknown>;
+  get(key: string): Promise<string | null>;
   quit(): Promise<unknown>;
 }
 
@@ -123,6 +128,14 @@ export class IoRedisStore implements PentosStore {
     return this.redis.hgetall(key);
   }
 
+  async put(key: string, value: string, ttlSecs: number) {
+    await this.redis.setex(key, ttlSecs, value);
+  }
+
+  get(key: string) {
+    return this.redis.get(key);
+  }
+
   async close() {
     await this.redis.quit();
   }
@@ -139,6 +152,8 @@ interface UpstashLike {
   mget(...keys: string[]): Promise<Array<unknown>>;
   multi(): { hincrby(k: string, f: string, n: number): unknown; expire(k: string, s: number): unknown; exec(): Promise<unknown> };
   hgetall(key: string): Promise<Record<string, unknown> | null>;
+  set(key: string, value: string, opts: { ex: number }): Promise<unknown>;
+  get(key: string): Promise<unknown>;
 }
 
 /** Upstash Redis over REST (spec 11.4: EVALSHA with EVAL fallback, via createScript). */
@@ -179,6 +194,15 @@ export class UpstashStore implements PentosStore {
   async hgetall(key: string): Promise<Record<string, string>> {
     const r = (await this.redis.hgetall(key)) ?? {};
     return Object.fromEntries(Object.entries(r).map(([k, v]) => [k, String(v)]));
+  }
+
+  async put(key: string, value: string, ttlSecs: number) {
+    await this.redis.set(key, value, { ex: ttlSecs });
+  }
+
+  async get(key: string) {
+    const v = await this.redis.get(key);
+    return v == null ? null : String(v);
   }
 }
 
@@ -237,6 +261,18 @@ export class MemoryStore implements PentosStore {
     const e = this.hashes.get(key);
     if (!e || e.exp <= this.now()) return {};
     return Object.fromEntries([...e.h].map(([k, v]) => [k, String(v)]));
+  }
+
+  private readonly strings = new Map<string, { v: string; exp: number }>();
+
+  async put(key: string, value: string, ttlSecs: number) {
+    this.strings.set(key, { v: value, exp: this.now() + ttlSecs * 1000 });
+  }
+
+  async get(key: string) {
+    const e = this.strings.get(key);
+    if (!e || e.exp <= this.now()) return null;
+    return e.v;
   }
 }
 

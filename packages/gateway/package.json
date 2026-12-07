@@ -13,15 +13,19 @@
   },
   "scripts": {
     "test": "vitest run",
-    "e2e": "PENTOS_E2E=1 vitest run test/devnet.e2e.test.ts",
+    "e2e": "PENTOS_E2E=1 vitest run --no-file-parallelism test/devnet.e2e.test.ts test/devnet.phase4.e2e.test.ts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "@cosmjs/cosmwasm-stargate": "^0.38.1",
+    "@cosmjs/tendermint-rpc": "^0.38.1",
+    "@noble/hashes": "^2.5.0",
     "@pentos/shared": "workspace:*",
     "@upstash/redis": "^1.41.1",
     "canonicalize": "^5.1.0",
-    "ioredis": "^6.1.1"
+    "ioredis": "^6.1.1",
+    "merkletreejs": "^0.6.0",
+    "p-queue": "^10.0.0"
   },
   "devDependencies": {
     "@cosmjs/proto-signing": "^0.38.1",
@@ -29,6 +33,7 @@
     "@pentos/agent": "workspace:*",
     "@types/express": "^5.0.6",
     "@types/node": "^22.10.0",
+    "cosmjs-types": "^0.11.0",
     "dotenv": "^16.6.1",
     "express": "^5.3.0",
     "fastify": "^5.12.8",

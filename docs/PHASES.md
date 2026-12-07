@@ -42,14 +42,15 @@ Spec 6.3.4, 10 (M4)
 - [x] SDK `pay()` with nonce from chain, retry once on BadNonce
 - [x] Devnet test: 50 concurrent pays vs 0.1 MEC cap, exactly 10 succeed
 
-## Phase 4: Kill switch, receipts, reports  `[~]`
+## Phase 4: Kill switch, receipts, reports  `[x]`
 Spec 6.3.5, 6.3.6, 11.5-11.7 (M5)
-- [ ] CometBFT websocket subscription, event-driven cache eviction, 2 s poll fallback, fail closed after 30 s
-- [ ] Epoch receipts: Merkle tree (sorted leaves, sortPairs), SubmitReceipt, leaves stored, proof endpoint
-- [ ] Reports: evidence JSON, sha256, Report tx; auto-fire on 3 scope_denied in 60 s
-- [ ] Devnet test: revocation refused at the gateway in under 5 s
+- [x] CometBFT websocket subscription, event-driven cache eviction, 2 s poll fallback, fail closed after 30 s
+- [x] Epoch receipts: Merkle tree (sorted leaves, sortPairs), SubmitReceipt, leaves stored, proof endpoint
+- [x] Reports: evidence JSON, sha256, Report tx; auto-fire on 3 scope_denied in 60 s
+- [x] Devnet test: revocation refused at the gateway in under 5 s (measured 80-540 ms from broadcast, via websocket)
+- [x] Devnet test: receipt on-chain, proof verifies against the on-chain root; report counted only for a verified service, once per day
 
-## Phase 5: Pentos MCP server  `[ ]`
+## Phase 5: Pentos MCP server  `[~]`
 Spec 13 (M5)
 - [ ] Tools: pentos_whoami, pentos_discover, pentos_fetch, pentos_quota, pentos_pay
 - [ ] stdio and Streamable HTTP transports; key from env, never returned; PENTOS_ALLOWED_HOSTS

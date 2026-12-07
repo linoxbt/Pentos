@@ -50,6 +50,16 @@ The 50-pay scene: 10 succeed and 40 revert with `HumanCapExceeded`, as spec 8.10
 Raw events, as the gateway will parse them:
 
 ```
-wasm-principal_bind: _contract_address owner did_hash attested_until
-wasm-revoke_all:     _contract_address owner new_epoch
+wasm-principal_bind:    _contract_address owner did_hash attested_until
+wasm-principal_refresh: _contract_address owner did_hash attested_until
+wasm-revoke_all:        _contract_address owner new_epoch
+wasm-agent_register:    _contract_address owner agent epoch expiry
+wasm-agent_update:      _contract_address owner agent
+wasm-agent_revoke:      _contract_address owner agent
+wasm-receipt:           _contract_address service_id epoch root units humans
+wasm-report:            _contract_address service_id agent owner evidence_hash id counted
 ```
+
+The gateway subscribes with `tm.event='Tx' AND execute._contract_address='<pentos>'` on `ws://127.0.0.1:26657` (CosmJS adds `/websocket`). CometBFT 0.37 sends attributes as plain strings. On this devnet, RevokeAll is refused at the gateway 80 to 540 ms after broadcast.
+
+Run every devnet suite in turn with `pnpm e2e` (they share the deployer account, so they must not run in parallel).

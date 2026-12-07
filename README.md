@@ -15,7 +15,7 @@ Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), on ME 
 | M2 Attestor + console Bind/Agents | Attestor done (unit + devnet e2e bind). Console not started |
 | M3 Gateway, SDK, TicketDrop A/B, swarm | Gateway + agent SDK done (unit, real-Redis atomicity, adapters, devnet e2e). TicketDrop/swarm in Phase 7 |
 | M4 Vault/PaySigned in relayer + Allowance | Relayer + SDK `pay()` done (unit + devnet: 50 concurrent pays, exactly 10 land). Allowance screen in Phase 6 |
-| M5 Receipts, reports, kill switch, MCP | Contract side done; gateway/MCP not started |
+| M5 Receipts, reports, kill switch, MCP | Kill switch (websocket, ~0.1-0.5 s from broadcast on the devnet), receipts + proofs, reports done. MCP in Phase 5 |
 | M6 /live + README run records | Not started |
 
 ## Repository layout
@@ -113,7 +113,13 @@ await agent.fetch('https://svc/tickets', { method: 'POST', body: JSON.stringify(
 await agent.quota('https://svc');                  // { remaining, resetsAt }, consumes nothing
 ```
 
-Tests: `pnpm --filter @pentos/gateway test` (every error code, boot check, Express/Fastify over HTTP, and 200 concurrent requests from 50 agents against a real `redis-server`), and `pnpm --filter @pentos/gateway e2e` on the devnet. Error codes are documented in [docs/ERRORS.md](docs/ERRORS.md).
+Tests: `pnpm --filter @pentos/gateway test` (every error code, boot check, Express/Fastify over HTTP, 200 concurrent requests from 50 agents against a real `redis-server`, event eviction, polling fallback, fail closed, Merkle proofs, reports), and `pnpm e2e` for every devnet suite in turn (bind, gateway, kill switch, receipts, reports, 50-agent pay).
+
+The guard also runs the rest of spec 11:
+
+- **Kill switch (11.5).** With `chain.ws` set, the guard subscribes to `tm.event='Tx' AND execute._contract_address='<pentos>'` and evicts cached agents on `wasm-revoke_all`, `wasm-agent_revoke`, `wasm-agent_update`, `wasm-agent_register`, `wasm-principal_bind`, `wasm-principal_refresh` and `wasm-report`. Measured on the devnet: RevokeAll is refused at the gateway 80 to 540 ms after the human broadcasts it. While the websocket is down, agents active in the last 60 s are re-read every 2 s; with neither working for 30 s the guard answers `503 registry_unavailable`.
+- **Receipts (11.6).** With `operator` set, each closed epoch's usage becomes a sorted-leaf, sortPairs sha256 Merkle tree; the guard stores the leaves for 30 days, posts `SubmitReceipt`, and serves `GET /pentos/v1/proof/{epoch}/{did_hash}` → `{units, leaf, proof[], root}`. `verifyProof(leaf, proof, root)` checks it against `Receipt.merkle_root`. Empty epochs are skipped; `receipts.epochSecs` must equal the contract's `epoch_secs` (checked at boot).
+- **Reports (11.7).** `guard.report({ agent, reason, evidence })` stores RFC 8785 canonical evidence JSON (retrievable with `guard.evidence(hash)`), and submits `Report` with its sha256. Three `scope_denied` from one agent within 60 s fire a report automatically, at most once per agent per 10 minutes. Error codes are documented in [docs/ERRORS.md](docs/ERRORS.md).
 
 Gateway choices the spec leaves open:
 
@@ -121,6 +127,8 @@ Gateway choices the spec leaves open:
 - **Quota probe.** `HEAD /pentos/v1/quota` (any HEAD on a route the policy does not cover) is a signed probe that returns `204` with the quota headers and consumes nothing; `PentosAgent.quota()` uses it. Errors on HEAD carry the code in `X-Pentos-Error`.
 - **Lua script** is the spec 11.4 script, extended to return the agent counter too and to skip the writes when the cost is 0 (cost-0 reads keep working after the quota runs out).
 - **Fail closed.** A cached registry entry is served for at most 30 s past its TTL while the chain is unreachable, then `503 registry_unavailable`. An evicted entry (revoke event) is never served stale.
+- **`PENTOS_WS`** may end in `/websocket` or not: CosmJS appends `/websocket` itself, so the guard strips it (otherwise the subscription silently never connects).
+- **Extra evictions:** `wasm-agent_register` (a key cached as unknown works at once), `wasm-principal_refresh` and `wasm-report` (reputation may have changed).
 - **Route keys** support `:param` segments and a trailing `/*`. Scopes and service ids use the contract's character rules so any valid policy can be registered.
 
 ## Relayer
