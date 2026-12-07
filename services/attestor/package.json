@@ -1,0 +1,8 @@
+{
+  "name": "@pentos/attestor",
+  "version": "0.0.0",
+  "private": true,
+  "description": "M2: ME ID lookup + signed bind attestations (spec 9). Not started.",
+  "license": "MIT",
+  "type": "module"
+}

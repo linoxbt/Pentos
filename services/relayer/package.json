@@ -1,0 +1,8 @@
+{
+  "name": "@pentos/relayer",
+  "version": "0.0.0",
+  "private": true,
+  "description": "M4: simulate + broadcast agent-signed PaySigned intents (spec 10). Not started.",
+  "license": "MIT",
+  "type": "module"
+}

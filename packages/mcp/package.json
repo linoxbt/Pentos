@@ -1,0 +1,8 @@
+{
+  "name": "@pentos/mcp",
+  "version": "0.0.0",
+  "private": true,
+  "description": "M5: MCP server wrapping the agent SDK (spec 13). Not started.",
+  "license": "MIT",
+  "type": "module"
+}

@@ -1,0 +1,20 @@
+# deps and builds
+node_modules/
+dist/
+.next/
+.turbo/
+*.tsbuildinfo
+target/
+artifacts/
+schema/
+
+# secrets and generated keys
+.env
+.env.*
+!.env.example
+agents.json
+*.key
+
+# misc
+.DS_Store
+coverage/

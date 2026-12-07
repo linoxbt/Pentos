@@ -1,0 +1,8 @@
+{
+  "name": "@pentos/agent",
+  "version": "0.0.0",
+  "private": true,
+  "description": "M3: agent SDK - keys, signed fetch, pay, quota, status (spec 12). Not started.",
+  "license": "MIT",
+  "type": "module"
+}

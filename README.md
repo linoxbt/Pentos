@@ -1,1 +1,108 @@
 # Pentos
+
+**50 agents. 1 human. 1 shared quota.**
+
+Pentos binds AI agents to the verified human who answers for them. Each agent key is registered on ME Hub under one ME ID, and every service that runs the Pentos gateway counts usage, spending and accountability per human, not per agent. One person with 50 agents gets one shared quota, one shared spending cap and one kill switch.
+
+Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), on ME Hub testnet `mechain_400-1`. Full spec: [`docs/Pentos_Build_Spec.pdf`](docs/Pentos_Build_Spec.pdf).
+
+## Status
+
+| Milestone | State |
+|---|---|
+| M0 Setup: monorepo, toolchain, hello contract | Code ready. Testnet smoke test pending RPC endpoint + funded deployer |
+| M1 Contract core | Contract and tests done (T1 to T12 pass). Deploy script ready; not yet on testnet |
+| M2 Attestor + console Bind/Agents | Not started |
+| M3 Gateway, SDK, TicketDrop A/B, swarm | Not started |
+| M4 Vault/PaySigned in relayer + Allowance | Contract side done; relayer not started |
+| M5 Receipts, reports, kill switch, MCP | Contract side done; gateway/MCP not started |
+| M6 /live + README run records | Not started |
+
+## Repository layout
+
+```
+contracts/pentos/     CosmWasm contract (Rust): principals, agents, vault, services, receipts, reports
+contracts/hello/      M0 smoke-test counter contract
+packages/shared/      Canonical payloads + signing (TS), chain config, contract types, golden vectors
+packages/agent/       @pentos/agent SDK            (placeholder)
+packages/gateway/     @pentos/gateway middleware   (placeholder)
+packages/mcp/         @pentos/mcp server           (placeholder)
+services/attestor/    ME ID attestor               (placeholder)
+services/relayer/     PaySigned relayer            (placeholder)
+apps/console/         Human console (Next.js)      (placeholder)
+apps/demo/            TicketDrop + swarm + /live   (placeholder)
+scripts/              keygen.ts, deploy.ts
+deployments/          testnet.json run records (written by deploy.ts)
+docs/                 Build spec
+```
+
+## Prerequisites
+
+- Rust via rustup. `rust-toolchain.toml` pins **1.78.0** with the `wasm32-unknown-unknown` target
+- Docker (for `cosmwasm/optimizer:0.17.0`)
+- `cosmwasm-check` 1.5: `cargo +1.78.0 install cosmwasm-check --version "~1.5" --locked`
+- Node 20+ and pnpm (`corepack enable pnpm`)
+
+## Quickstart
+
+```bash
+pnpm install
+pnpm test                # vitest (shared) + cargo test (contracts)
+pnpm build:contract      # optimizer -> artifacts/pentos.wasm, artifacts/hello.wasm
+pnpm check:contract      # wasmvm 1.4 capability check
+```
+
+### M0 smoke test on ME Hub (do this before deploying pentos)
+
+1. `cp .env.example .env`, then set `PENTOS_RPC` and `DEPLOYER_MNEMONIC` (fund the deployer from the faucet).
+2. `pnpm build:contract`
+3. `pnpm chain:hello`: uploads, instantiates, executes `increment` once and checks the count.
+
+If the Hub rejects the optimizer build (bulk-memory / reference-types opcodes, capability mismatch), the raw build from Rust 1.78 also passes `cosmwasm-check`:
+
+```bash
+RUSTFLAGS='-C link-arg=-s' cargo build --release --lib --target wasm32-unknown-unknown
+pnpm chain:hello --wasm target/wasm32-unknown-unknown/release/hello.wasm
+```
+
+### Deploy pentos (M1)
+
+1. `pnpm keygen` for the attestor key. Put `ATTESTOR_PRIVATE_KEY` in `.env` (and later only in Railway).
+2. `pnpm chain:deploy`: uploads `artifacts/pentos.wasm`, instantiates with `epoch_secs 600`, `bind_ttl_max_secs 604800`, `max_agents_per_principal 100`, then writes `deployments/testnet.json` and `PENTOS_CONTRACT` / `PENTOS_CODE_ID` into `.env`.
+
+Generate JSON schemas with `pnpm schema` (written to `schema/`).
+
+## Contract
+
+All of spec section 8: 17 execute messages, 10 queries, `wasm-*` events per 8.7, error names per 8.8, reputation per 8.9.
+
+**Signing.** Every signature is secp256k1 over `sha256(utf8(payload))`, 64-byte compact low-S, hex. The payloads are domain-separated and carry the chain ID and contract address:
+
+```
+bind:    pentos/bind/v1|{chain_id}|{contract}|{owner}|{did_hash}|{expiry}
+pay:     pentos/pay/v1|{chain_id}|{contract}|{agent_pubkey}|{to}|{amount}|{nonce}|{expiry}
+request: pentos/req/v1|{service_id}|{METHOD}|{path_and_query}|{sha256(body)}|{ts}|{nonce}
+did:     did_hash = sha256("pentos/did/v1|" + did)
+leaf:    sha256("pentos/leaf/v1|" + did_hash + "|" + units)
+```
+
+Builders live in `packages/shared/src/payloads.ts` (TS) and `contracts/pentos/src/sig.rs` (Rust). `packages/shared/test/golden.json` is checked by both test suites, including byte-identical RFC 6979 signatures. Regenerate it only for an intentional format change: `pnpm golden`.
+
+### Where this differs from the spec
+
+- **`agent_count` counts agents valid at the current epoch.** `RevokeAgent` decrements it and `RevokeAll` resets it to 0. Otherwise a human who re-runs the demo hits `max_agents_per_principal` after two rounds of 50.
+- **`AddressAlreadyBound` error (new).** An address already bound to one DID can't bind a second one.
+- **`InvalidField { field }` and `InsufficientBond` errors (new),** for shape validation and bond withdrawals.
+- **`Service.gateway_pubkey` is stored as hex,** not `Binary`, to match `/.well-known/pentos.json`.
+- **Validity reasons also include `scope`** (`AgentInvalid { reason: "scope" }`) when an agent without `pay` tries to pay.
+- **Lazy pruning:** each payment removes that agent's previous-day spend entry.
+
+### Open design issues (decide before M5)
+
+1. **Report griefing.** `RegisterService` is permissionless and each `Report` costs the owner 100 reputation, so anyone can register services and zero out a human's score. Options: count only reports from services with a receipt that includes the human, count distinct services, or allowlist reporters.
+2. **Repeatable demo.** Each demo run costs the demo human 100 (report) + 20 (RevokeAll) reputation. After two runs the score falls below `min_reputation: 300` and Mode B refuses everything. Daily caps and the 1-day quota also don't reset between runs on the same day.
+3. **MEC decimals.** The demo amounts assume 6 decimals (0.01 MEC = 10000 umec). Set `PENTOS_MEC_DECIMALS` once confirmed, and derive amounts with `toBaseUnits`.
+
+## License
+
+MIT
