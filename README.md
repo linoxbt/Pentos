@@ -12,7 +12,7 @@ Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), on ME 
 |---|---|
 | M0 Setup: monorepo, toolchain, hello contract | Done on the local devnet (wasmvm 1.4). ME testnet pending RPC endpoint + funded deployer |
 | M1 Contract core | Done: T1 to T12 + extras pass; deployed and smoke-tested on the local devnet |
-| M2 Attestor + console Bind/Agents | Not started |
+| M2 Attestor + console Bind/Agents | Attestor done (unit + devnet e2e bind). Console not started |
 | M3 Gateway, SDK, TicketDrop A/B, swarm | Not started |
 | M4 Vault/PaySigned in relayer + Allowance | Contract side done; relayer not started |
 | M5 Receipts, reports, kill switch, MCP | Contract side done; gateway/MCP not started |
@@ -27,7 +27,7 @@ packages/shared/      Canonical payloads + signing (TS), chain config, contract 
 packages/agent/       @pentos/agent SDK            (placeholder)
 packages/gateway/     @pentos/gateway middleware   (placeholder)
 packages/mcp/         @pentos/mcp server           (placeholder)
-services/attestor/    ME ID attestor               (placeholder)
+services/attestor/    ME ID attestor (Fastify)
 services/relayer/     PaySigned relayer            (placeholder)
 apps/console/         Human console (Next.js)      (placeholder)
 apps/demo/            TicketDrop + swarm + /live   (placeholder)

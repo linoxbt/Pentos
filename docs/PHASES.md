@@ -16,16 +16,16 @@ Spec 7, 8, 16, 19, 20 (M0, M1)
 - [x] Deploy hello + pentos to the devnet with `scripts/deploy.ts`; run records in `deployments/devnet.json`
 - [x] `scripts/chain-smoke.ts`: real-tx bind, 50-agent batch (1.26M gas), 10/50 pays vs cap, RevokeAll (see docs/DEVNET.md)
 
-## Phase 1: Attestor service  `[~]`
+## Phase 1: Attestor service  `[x]`
 Spec 6.3.1, 7.2, 9 (M2)
-- [ ] Fastify service: `POST /v1/attest`, `GET /v1/pubkey`, `GET /healthz`
-- [ ] ME ID lookup: `meta-earth-js-sdk` `getMeIdByAddress`, REST fallback `/metaearth/did/did?address=`
-- [ ] Bech32 `me` validation, did_hash, 7-day expiry, signed bind payload
-- [ ] Rate limits (10/min/IP, 3/min/address), pino logs without raw DID
-- [ ] Dev-only DID stub for the devnet (no DID module there), never used against ME Hub
-- [ ] Tests (vitest + inject), bind end to end on the devnet
+- [x] Fastify service: `POST /v1/attest`, `GET /v1/pubkey`, `GET /healthz`
+- [x] ME ID lookup: `/metaearth/did/did?address=`, same semantics as `meta-earth-js-sdk` `getMeIdByAddress` (package unpublished from npm, Feb 2026)
+- [x] Bech32 `me` validation, did_hash, 7-day expiry, signed bind payload
+- [x] Rate limits (10/min/IP, 3/min/address), pino logs without raw DID
+- [x] Dev-only DID stub for the devnet (no DID module there), never used against ME Hub
+- [x] Tests (vitest + inject), bind end to end on the devnet
 
-## Phase 2: Agent SDK and gateway core  `[ ]`
+## Phase 2: Agent SDK and gateway core  `[~]`
 Spec 6.3.3, 11.1-11.5, 11.8, 11.9, 12 (M3)
 - [ ] `@pentos/agent`: generate, fromKey, discover, signed fetch, status, quota
 - [ ] `@pentos/gateway`: header parse, freshness, replay cache, signature, registry cache, policy routes and scopes, reputation and binding checks

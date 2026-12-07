@@ -1,8 +1,33 @@
 {
   "name": "@pentos/attestor",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
-  "description": "M2: ME ID lookup + signed bind attestations (spec 9). Not started.",
+  "description": "Reads ME ID from the DID module and signs short-lived bind attestations (spec 9)",
   "license": "MIT",
-  "type": "module"
+  "type": "module",
+  "main": "./src/index.ts",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "dev": "tsx watch src/index.ts",
+    "test": "vitest run",
+    "e2e": "PENTOS_E2E=1 vitest run test/devnet.e2e.test.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.0.0",
+    "@fastify/rate-limit": "^10.2.0",
+    "@pentos/shared": "workspace:*",
+    "bech32": "^2.0.0",
+    "dotenv": "^16.4.7",
+    "fastify": "^5.2.0"
+  },
+  "devDependencies": {
+    "@cosmjs/cosmwasm-stargate": "^0.38.1",
+    "@cosmjs/proto-signing": "^0.38.1",
+    "@cosmjs/stargate": "^0.38.1",
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  }
 }
