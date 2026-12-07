@@ -10,8 +10,8 @@ Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), on ME 
 
 | Milestone | State |
 |---|---|
-| M0 Setup: monorepo, toolchain, hello contract | Code ready. Testnet smoke test pending RPC endpoint + funded deployer |
-| M1 Contract core | Contract and tests done (T1 to T12 pass). Deploy script ready; not yet on testnet |
+| M0 Setup: monorepo, toolchain, hello contract | Done on the local devnet (wasmvm 1.4). ME testnet pending RPC endpoint + funded deployer |
+| M1 Contract core | Done: T1 to T12 + extras pass; deployed and smoke-tested on the local devnet |
 | M2 Attestor + console Bind/Agents | Not started |
 | M3 Gateway, SDK, TicketDrop A/B, swarm | Not started |
 | M4 Vault/PaySigned in relayer + Allowance | Contract side done; relayer not started |
@@ -88,6 +88,10 @@ leaf:    sha256("pentos/leaf/v1|" + did_hash + "|" + units)
 
 Builders live in `packages/shared/src/payloads.ts` (TS) and `contracts/pentos/src/sig.rs` (Rust). `packages/shared/test/golden.json` is checked by both test suites, including byte-identical RFC 6979 signatures. Regenerate it only for an intentional format change: `pnpm golden`.
 
+### Local devnet
+
+See [docs/DEVNET.md](docs/DEVNET.md): a local `wasmd` v0.43 (wasmvm 1.4) chain with prefix `me`, used for every end-to-end test until the ME testnet endpoints are confirmed. The build plan is in [docs/PHASES.md](docs/PHASES.md).
+
 ### Where this differs from the spec
 
 - **`agent_count` counts agents valid at the current epoch.** `RevokeAgent` decrements it and `RevokeAll` resets it to 0. Otherwise a human who re-runs the demo hits `max_agents_per_principal` after two rounds of 50.
@@ -97,11 +101,12 @@ Builders live in `packages/shared/src/payloads.ts` (TS) and `contracts/pentos/sr
 - **Validity reasons also include `scope`** (`AgentInvalid { reason: "scope" }`) when an agent without `pay` tries to pay.
 - **Lazy pruning:** each payment removes that agent's previous-day spend entry.
 
-### Open design issues (decide before M5)
+- **Report griefing fix.** `RegisterService` is permissionless, so only services the admin marks verified (`VerifyService`, new) affect reputation, and at most one strike per (service, owner, UTC day). Every report is still stored and emitted, with `counted=true|false`.
+- **Repeatable demo.** With one strike per day, three same-day demo runs leave the demo human at 340, above `min_reputation: 300` (tested). The pay scene sets the cap to "spent today + 0.1 MEC", so "exactly 10 succeed" repeats.
 
-1. **Report griefing.** `RegisterService` is permissionless and each `Report` costs the owner 100 reputation, so anyone can register services and zero out a human's score. Options: count only reports from services with a receipt that includes the human, count distinct services, or allowlist reporters.
-2. **Repeatable demo.** Each demo run costs the demo human 100 (report) + 20 (RevokeAll) reputation. After two runs the score falls below `min_reputation: 300` and Mode B refuses everything. Daily caps and the 1-day quota also don't reset between runs on the same day.
-3. **MEC decimals.** The demo amounts assume 6 decimals (0.01 MEC = 10000 umec). Set `PENTOS_MEC_DECIMALS` once confirmed, and derive amounts with `toBaseUnits`.
+### Open items
+
+- **MEC decimals.** The demo amounts assume 6 decimals (0.01 MEC = 10000 umec). Set `PENTOS_MEC_DECIMALS` once confirmed, and derive amounts with `toBaseUnits`.
 
 ## License
 

@@ -18,7 +18,7 @@ use crate::sig::{bind_payload, pay_payload, verify};
 use crate::state::{
     Agent, AgentStatus, Config, Principal, Receipt, Report, Service, AGENTS, AGENT_SPEND, CONFIG,
     DAY_SECS, DID_OWNER, HUMAN_SPEND, OWNER_AGENTS, PRINCIPALS, RECEIPTS, REPORTS,
-    REPORTS_AGAINST, REPORT_SEQ, SERVICES, VAULT,
+    REPORTS_AGAINST, REPORT_SEQ, REPORT_STRIKES, SERVICES, VAULT,
 };
 
 const CONTRACT_NAME: &str = "crates.io:pentos";
@@ -146,6 +146,10 @@ pub fn execute(
             total_units,
             humans,
         ),
+        ExecuteMsg::VerifyService {
+            service_id,
+            verified,
+        } => verify_service(deps, info, service_id, verified),
         ExecuteMsg::Report {
             service_id,
             agent_pubkey,
@@ -745,6 +749,7 @@ fn register_service(
         gateway_pubkey: gw,
         policy_hash,
         url,
+        verified: false,
     };
     SERVICES.save(deps.storage, &service_id, &service)?;
     Ok(Response::new().add_event(
@@ -821,6 +826,28 @@ fn submit_receipt(
     ))
 }
 
+fn verify_service(
+    deps: DepsMut,
+    info: MessageInfo,
+    service_id: String,
+    verified: bool,
+) -> Result<Response, ContractError> {
+    let cfg = CONFIG.load(deps.storage)?;
+    if info.sender != cfg.admin {
+        return Err(ContractError::Unauthorized);
+    }
+    let mut service = SERVICES
+        .may_load(deps.storage, &service_id)?
+        .ok_or(ContractError::ServiceNotFound)?;
+    service.verified = verified;
+    SERVICES.save(deps.storage, &service_id, &service)?;
+    Ok(Response::new().add_event(
+        Event::new("service_verify")
+            .add_attribute("service_id", service_id)
+            .add_attribute("verified", verified.to_string()),
+    ))
+}
+
 fn report(
     deps: DepsMut,
     env: Env,
@@ -829,7 +856,7 @@ fn report(
     agent_pubkey: String,
     evidence_hash: String,
 ) -> Result<Response, ContractError> {
-    load_service_as_operator(deps.as_ref(), &service_id, &info.sender)?;
+    let service = load_service_as_operator(deps.as_ref(), &service_id, &info.sender)?;
     let (pk, _) = parse_pubkey_hex(&agent_pubkey)?;
     check_hex64(&evidence_hash, "evidence_hash")?;
     let agent = AGENTS
@@ -849,11 +876,20 @@ fn report(
             at: env.block.time,
         },
     )?;
-    let against = REPORTS_AGAINST
-        .may_load(deps.storage, &agent.owner)?
-        .unwrap_or_default()
-        .saturating_add(1);
-    REPORTS_AGAINST.save(deps.storage, &agent.owner, &against)?;
+
+    // Anti-griefing: a report costs reputation only when the service is
+    // verified by the admin, and at most once per (service, owner, UTC day).
+    let day = env.block.time.seconds() / DAY_SECS;
+    let strike_key = (service_id.as_str(), &agent.owner, day);
+    let counted = service.verified && !REPORT_STRIKES.has(deps.storage, strike_key);
+    if counted {
+        REPORT_STRIKES.save(deps.storage, strike_key, &())?;
+        let against = REPORTS_AGAINST
+            .may_load(deps.storage, &agent.owner)?
+            .unwrap_or_default()
+            .saturating_add(1);
+        REPORTS_AGAINST.save(deps.storage, &agent.owner, &against)?;
+    }
 
     Ok(Response::new().add_event(
         Event::new("report")
@@ -861,7 +897,8 @@ fn report(
             .add_attribute("agent", pk)
             .add_attribute("owner", agent.owner)
             .add_attribute("evidence_hash", evidence_hash)
-            .add_attribute("id", id.to_string()),
+            .add_attribute("id", id.to_string())
+            .add_attribute("counted", counted.to_string()),
     ))
 }
 

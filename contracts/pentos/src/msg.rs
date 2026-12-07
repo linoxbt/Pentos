@@ -91,7 +91,12 @@ pub enum ExecuteMsg {
         total_units: u64,
         humans: u32,
     },
+    /// Admin only: mark a service as verified. Only verified services' reports
+    /// count toward reputation.
+    VerifyService { service_id: String, verified: bool },
     /// Files an abuse report against the agent's owner. Never moves funds.
+    /// Every report is stored; it costs reputation only if the service is
+    /// verified, and at most once per (service, owner, UTC day).
     Report {
         service_id: String,
         agent_pubkey: String,

@@ -30,8 +30,8 @@ export function chainFromEnv(env: Env = typeof process !== 'undefined' ? process
     rpc: env.PENTOS_RPC ?? '',
     ws: env.PENTOS_WS ?? '',
     rest: env.PENTOS_REST ?? '',
-    prefix: 'me',
-    denom: 'umec',
+    prefix: env.PENTOS_PREFIX ?? 'me',
+    denom: env.PENTOS_DENOM ?? 'umec',
     decimals,
     gasPrice: env.PENTOS_GAS_PRICE ?? '0.02umec',
     contract: env.PENTOS_CONTRACT ?? '',
@@ -71,7 +71,7 @@ export function keplrChainInfo(cfg: ChainConfig) {
   const currency = { coinDenom: 'MEC', coinMinimalDenom: cfg.denom, coinDecimals: cfg.decimals };
   return {
     chainId: cfg.chainId,
-    chainName: 'ME Hub Testnet',
+    chainName: cfg.chainId === 'mechain_400-1' ? 'ME Hub Testnet' : `Pentos devnet (${cfg.chainId})`,
     rpc: cfg.rpc,
     rest: cfg.rest,
     bip44: { coinType: 118 },

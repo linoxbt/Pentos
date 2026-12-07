@@ -225,6 +225,22 @@ impl Suite {
         self.app.wrap().query_balance(addr, DENOM).unwrap().amount.u128()
     }
 
+    fn verify_service(&mut self, id: &str) {
+        let admin = self.admin.clone();
+        self.exec(&admin, &ExecuteMsg::VerifyService { service_id: id.to_string(), verified: true }, &[])
+            .unwrap();
+    }
+
+    fn report(&mut self, id: &str, agent: usize) -> cw_multi_test::AppResponse {
+        let op = self.operator.clone();
+        self.exec(
+            &op,
+            &ExecuteMsg::Report { service_id: id.to_string(), agent_pubkey: pubkey_hex(&agent_key(agent)), evidence_hash: "ef".repeat(32) },
+            &[],
+        )
+        .unwrap()
+    }
+
     fn register_service(&mut self, id: &str) {
         let op = self.operator.clone();
         self.exec(
@@ -656,6 +672,7 @@ fn t11_report_lowers_reputation_and_moves_no_funds() {
     let mut s = funded_suite(1, 10_000, 100_000);
     let (human, op) = (s.human.clone(), s.operator.clone());
     s.register_service("ticketdrop-demo");
+    s.verify_service("ticketdrop-demo");
     assert_eq!(s.reputation(&human).score, 500);
 
     let human_bal = s.balance(&human);
@@ -667,6 +684,7 @@ fn t11_report_lowers_reputation_and_moves_no_funds() {
         .unwrap();
     let ev = res.events.iter().find(|e| e.ty == "wasm-report").unwrap();
     assert!(ev.attributes.iter().any(|a| a.key == "id" && a.value == "1"));
+    assert!(ev.attributes.iter().any(|a| a.key == "counted" && a.value == "true"));
 
     let rep = s.reputation(&human);
     assert_eq!(rep.score, 400);
@@ -743,4 +761,64 @@ fn bonds_are_never_slashed() {
     assert_eq!(s.exec(&human, &ExecuteMsg::WithdrawBond { amount: Uint128::new(1_001) }, &[]).unwrap_err(), ContractError::InsufficientBond);
     s.exec(&human, &ExecuteMsg::WithdrawBond { amount: Uint128::new(1_000) }, &[]).unwrap();
     assert_eq!(s.principal(&human).unwrap().bond, Uint128::zero());
+}
+
+#[test]
+fn reports_only_count_from_verified_services_once_per_day() {
+    let mut s = Suite::new();
+    let (human, admin) = (s.human.clone(), s.admin.clone());
+    s.bind(&human, "did:me:alice");
+    s.register(&human, 0..2, &["api:read"], 0);
+    s.register_service("griefer-svc");
+
+    // A freshly registered (unverified) service cannot move reputation.
+    for _ in 0..5 {
+        let res = s.report("griefer-svc", 0);
+        let ev = res.events.iter().find(|e| e.ty == "wasm-report").unwrap();
+        assert!(ev.attributes.iter().any(|a| a.key == "counted" && a.value == "false"));
+    }
+    assert_eq!(s.reputation(&human).score, 500);
+
+    // Only the admin can verify.
+    let verify = ExecuteMsg::VerifyService { service_id: "griefer-svc".into(), verified: true };
+    assert_eq!(s.exec(&human, &verify, &[]).unwrap_err(), ContractError::Unauthorized);
+    let missing = ExecuteMsg::VerifyService { service_id: "nope".into(), verified: true };
+    assert_eq!(s.exec(&admin, &missing, &[]).unwrap_err(), ContractError::ServiceNotFound);
+    s.exec(&admin, &verify, &[]).unwrap();
+    let svc: Option<pentos::state::Service> = s.q(&QueryMsg::Service { service_id: "griefer-svc".into() });
+    assert!(svc.unwrap().verified);
+
+    // Verified: first report of the day counts, repeats the same day do not
+    // (even for another agent of the same human).
+    s.report("griefer-svc", 0);
+    s.report("griefer-svc", 0);
+    s.report("griefer-svc", 1);
+    let rep = s.reputation(&human);
+    assert_eq!(rep.reports_against, 1);
+    assert_eq!(rep.score, 400);
+
+    // Next UTC day counts again.
+    s.advance(DAY);
+    s.report("griefer-svc", 0);
+    assert_eq!(s.reputation(&human).reports_against, 2);
+}
+
+#[test]
+fn demo_runs_repeat_same_day_without_dropping_below_policy_minimum() {
+    // Spec 21: the demo must run 3x in a row. Each run: one scrape report from
+    // the verified TicketDrop service + one RevokeAll + 50 fresh agents.
+    let mut s = Suite::new();
+    let human = s.human.clone();
+    s.bind(&human, "did:me:alice");
+    s.register_service("ticketdrop-demo");
+    s.verify_service("ticketdrop-demo");
+    for run in 0..3 {
+        let base = run * 50;
+        s.register(&human, base..base + 50, &["tickets:buy", "api:read", "pay"], 10_000);
+        s.report("ticketdrop-demo", base);
+        s.exec(&human, &ExecuteMsg::RevokeAll {}, &[]).unwrap();
+    }
+    let rep = s.reputation(&human);
+    assert_eq!(rep.score, 500 - 100 - 3 * 20);
+    assert!(rep.score >= 300, "policy min_reputation is 300");
 }

@@ -62,6 +62,9 @@ pub struct Service {
     pub policy_hash: String,
     /// base URL; discovery lives at {url}/.well-known/pentos.json
     pub url: String,
+    /// Set by the admin. Only reports from verified services affect reputation,
+    /// because RegisterService is permissionless (anti-griefing).
+    pub verified: bool,
 }
 
 #[cw_serde]
@@ -98,4 +101,7 @@ pub const SERVICES: Map<&str, Service> = Map::new("s");
 pub const RECEIPTS: Map<(&str, u64), Receipt> = Map::new("r");
 pub const REPORTS: Map<u64, Report> = Map::new("rp");
 pub const REPORT_SEQ: Item<u64> = Item::new("rps");
+/// Reputation strikes per owner: at most one per (verified service, owner, UTC day).
 pub const REPORTS_AGAINST: Map<&Addr, u32> = Map::new("ra");
+/// (service_id, owner, utc_day) -> () once a strike was counted.
+pub const REPORT_STRIKES: Map<(&str, &Addr, u64), ()> = Map::new("rs");

@@ -18,3 +18,7 @@ agents.json
 # misc
 .DS_Store
 coverage/
+
+# local devnet
+.devnet/
+deployments/devnet.json

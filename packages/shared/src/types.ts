@@ -70,6 +70,7 @@ export type ExecuteMsg =
         humans: number;
       };
     }
+  | { verify_service: { service_id: string; verified: boolean } }
   | { report: { service_id: string; agent_pubkey: string; evidence_hash: string } }
   | { post_bond: Record<string, never> }
   | { withdraw_bond: { amount: Uint128 } }
@@ -144,6 +145,8 @@ export interface ServiceView {
   gateway_pubkey: string;
   policy_hash: string;
   url: string;
+  /** only verified services' reports affect reputation */
+  verified: boolean;
 }
 
 export interface ReceiptView {

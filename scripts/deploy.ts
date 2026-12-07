@@ -3,13 +3,14 @@
  *
  *   pnpm chain:hello    # M0 smoke test: upload, instantiate, execute once, query
  *   pnpm chain:deploy   # upload + instantiate pentos, write deployments/testnet.json and .env
+ *   pnpm devnet:deploy  # same against the local devnet (.env.devnet, deployments/devnet.json)
  *
  * Optional: --wasm <path> to override artifacts/<name>.wasm (optimizer output).
  *
  * Needs in .env: PENTOS_RPC, DEPLOYER_MNEMONIC, and for pentos also
  * ATTESTOR_PRIVATE_KEY or ATTESTOR_PUBKEY_HEX (and optionally ADMIN_ADDRESS).
  */
-import 'dotenv/config';
+import { config as loadEnv } from 'dotenv';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,8 +20,16 @@ import { GasPrice } from '@cosmjs/stargate';
 import { chainFromEnv, pubkeyFromPrivate, requireEndpoints, type InstantiateMsg } from '@pentos/shared';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const DEPLOYMENTS = resolve(ROOT, 'deployments/testnet.json');
-const ENV_FILE = resolve(ROOT, '.env');
+/** PENTOS_ENV_FILE=.env.devnet selects the local devnet; default is .env (ME Hub testnet). */
+const ENV_FILE = resolve(ROOT, process.env.PENTOS_ENV_FILE ?? '.env');
+loadEnv({ path: ENV_FILE });
+const NETWORK = (process.env.PENTOS_CHAIN_ID ?? 'mechain_400-1') === 'mechain_400-1' ? 'testnet' : 'devnet';
+const DEPLOYMENTS = resolve(ROOT, `deployments/${NETWORK}.json`);
+/** Optimizer output first; raw Rust 1.78 build as the fallback (also passes cosmwasm-check). */
+const WASM_CANDIDATES = (name: string) => [
+  resolve(ROOT, `artifacts/${name}.wasm`),
+  resolve(ROOT, `target/wasm32-unknown-unknown/release/${name}.wasm`),
+];
 /** ME SDK fee policy: gas limit = simulated x 1.5 (spec 7.1). */
 const GAS_MULTIPLIER = 1.5;
 
@@ -76,9 +85,10 @@ async function main(): Promise<void> {
   const cfg = chainFromEnv();
   requireEndpoints(cfg, ['rpc']);
 
-  const wasmPath = resolve(ROOT, arg('--wasm') ?? `artifacts/${target}.wasm`);
-  if (!existsSync(wasmPath)) {
-    throw new Error(`${wasmPath} not found. Run "pnpm build:contract" (optimizer 0.17.0) first.`);
+  const explicit = arg('--wasm');
+  const wasmPath = explicit ? resolve(ROOT, explicit) : WASM_CANDIDATES(target).find((p) => existsSync(p));
+  if (!wasmPath || !existsSync(wasmPath)) {
+    throw new Error(`no ${target}.wasm found. Run "pnpm build:contract" (optimizer) or "pnpm build:wasm".`);
   }
   const wasm = readFileSync(wasmPath);
 
@@ -108,7 +118,7 @@ async function main(): Promise<void> {
     console.log(`  increment tx ${txLink(exec.transactionHash)}`);
     const res = (await client.queryContractSmart(inst.contractAddress, { get_count: {} })) as { count: number };
     if (res.count !== 1) throw new Error(`smoke test failed: expected count 1, got ${res.count}`);
-    console.log('M0 smoke test passed: upload, instantiate, execute and query all work on ME Hub.');
+    console.log(`M0 smoke test passed: upload, instantiate, execute and query all work on ${chainId}.`);
     writeDeployments({
       chain_id: chainId,
       hello: {
@@ -145,7 +155,7 @@ async function main(): Promise<void> {
     },
   });
   upsertEnv({ PENTOS_CONTRACT: inst.contractAddress, PENTOS_CODE_ID: String(upload.codeId) });
-  console.log(`wrote ${DEPLOYMENTS} and PENTOS_CONTRACT / PENTOS_CODE_ID to .env`);
+  console.log(`wrote ${DEPLOYMENTS} and PENTOS_CONTRACT / PENTOS_CODE_ID to ${ENV_FILE}`);
 }
 
 main().catch((err) => {
