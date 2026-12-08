@@ -1,6 +1,6 @@
 [build]
   command = "pnpm --filter @pentos/demo build"
-  publish = "apps/demo/.next"
+  publish = "apps/demo/.netlify/static"
 
 [build.environment]
   NODE_VERSION = "22"
