@@ -6,14 +6,9 @@ import { NoChainBanner } from '@/components/no-chain';
 export default function Home() {
   const { data: d } = useLive(1000);
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-6 p-6">
+    <main className="mx-auto flex min-h-[calc(100dvh-3rem)] max-w-md flex-col justify-center gap-6 p-6">
       <div>
-        <div className="text-sm uppercase tracking-wide text-neutral-400">
-          <Link href="/" className="hover:text-neutral-200">
-            Pentos
-          </Link>{' '}
-          · TicketDrop
-        </div>
+        <div className="text-sm uppercase tracking-wide text-neutral-400">TicketDrop</div>
         <h1 className="text-4xl font-semibold tracking-tight">HARBOR Demo Night</h1>
       </div>
       {d && !d.chain && <NoChainBanner />}

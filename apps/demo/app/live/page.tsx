@@ -91,7 +91,7 @@ export default function Live() {
   const { data: d, error } = useLive();
   const counts = d ? Object.entries(d.counts).sort((a, b) => b[1] - a[1]) : [];
   return (
-    <main className="grid min-h-dvh grid-cols-1 gap-6 p-6 lg:grid-cols-[1fr_1.3fr_1fr]">
+    <main className="grid min-h-[calc(100dvh-3rem)] grid-cols-1 gap-6 p-6 lg:grid-cols-[1fr_1.3fr_1fr]">
       <section className="flex flex-col justify-between rounded-3xl border border-neutral-800 p-6">
         <div>
           <div className="text-sm uppercase tracking-wide text-neutral-400">TicketDrop · {d?.event.name ?? 'HARBOR Demo Night'}</div>

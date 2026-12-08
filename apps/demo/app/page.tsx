@@ -12,18 +12,6 @@ export default function Home() {
   return (
     <div className="landing">
       <div className="wrap">
-        <header className="top">
-          <b>Pentos</b>
-          <nav>
-            <a href="#how">How it works</a>
-            <a href="#results">Results</a>
-            <a href="#demo">Demo</a>
-            <Link href="/console">Console</Link>
-            <Link href="/ticketdrop">TicketDrop</Link>
-            <a href="https://github.com/linoxbt/Pentos">GitHub</a>
-          </nav>
-        </header>
-
         <div className="hero">
           <div>
             <div className="eyebrow">MetaEarth Hackathon 2026 · HARBOR · AI &amp; Trust Infrastructure</div>
@@ -31,8 +19,7 @@ export default function Home() {
             <p className="lede">Pentos binds every AI agent to the verified human who answers for it. Services that run the Pentos gateway count quotas, spending and accountability per human, so one person with 50 agents gets one share, not fifty. One on-chain kill switch stops them all.</p>
             <div className="cta">
               <Link className="btn primary" href="/console">Open the console</Link>
-            <a className="btn" href="#results">See the recorded runs</a>
-              <Link className="btn" href="/live">Watch /live</Link>
+              <a className="btn" href="#results">See the recorded runs</a>
             </div>
           </div>
           <div>

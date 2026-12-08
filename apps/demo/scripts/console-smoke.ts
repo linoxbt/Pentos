@@ -125,7 +125,7 @@ async function main() {
   const errors: string[] = [];
   page.on('pageerror', (e: Error) => errors.push(e.message));
   const shot = (n: string) => page.screenshot({ path: `${SHOTS}/${n}.png`, fullPage: true });
-  const nav = (name: string) => page.getByRole('navigation').getByRole('link', { name, exact: true }).click();
+  const nav = (name: string) => page.getByRole('navigation', { name: 'Console' }).getByRole('link', { name, exact: true }).click();
   const T = { timeout: 30_000 };
 
   await page.goto(`http://127.0.0.1:${PORTS.console}/console`);
