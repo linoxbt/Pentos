@@ -43,7 +43,7 @@ function ScopePicker({ value, onChange }: { value: string[]; onChange: (s: strin
             key={s}
             onClick={() => toggle(s)}
             aria-pressed={value.includes(s)}
-            className={`min-h-9 rounded-full px-3 font-mono text-xs ring-1 ring-inset ${value.includes(s) ? 'bg-neutral-100 text-neutral-950 ring-neutral-100' : 'text-neutral-300 ring-neutral-700'}`}
+            className={`min-h-9 rounded-full px-3 font-mono text-xs ring-1 ring-inset ${value.includes(s) ? 'bg-brand-soft text-brand ring-brand/50' : 'text-ink-2 ring-line-strong'}`}
           >
             {s}
           </button>
@@ -82,24 +82,24 @@ function KeysOnce({ keys, owner, onDone }: { keys: GeneratedAgent[]; owner: stri
     return () => URL.revokeObjectURL(url);
   }, [file]);
   return (
-    <Card title="Save these keys now" className="border-amber-500/40">
+    <Card title="Save these keys now" className="border-amber-200">
       <div className="space-y-3" data-testid="keys-once">
-        <p className="text-sm text-amber-300">
+        <p className="text-sm text-amber-700">
           These private keys are shown once. Pentos never stores them; anyone holding one can act as that agent until you revoke it.
         </p>
         <a
           href={href}
           download={`pentos-agents-${keys.length}.json`}
           onClick={() => setSaved(true)}
-          className="flex min-h-11 items-center justify-center rounded-xl bg-neutral-100 text-sm font-semibold text-neutral-950"
+          className="flex min-h-11 items-center justify-center rounded-xl bg-brand text-sm font-semibold text-white hover:bg-brand-600"
         >
           Download agents.json ({keys.length})
         </a>
         <ul className="max-h-72 space-y-2 overflow-auto">
           {keys.map((k) => (
-            <li key={k.agent_pubkey} className="rounded-xl bg-neutral-950 p-2">
-              <div className="text-xs text-neutral-400">{k.label}</div>
-              <Mono className="select-all text-neutral-200">{k.private_key}</Mono>
+            <li key={k.agent_pubkey} className="rounded-xl border border-line bg-canvas p-2">
+              <div className="text-xs text-muted">{k.label}</div>
+              <Mono className="select-all text-ink-2">{k.private_key}</Mono>
             </li>
           ))}
         </ul>
@@ -182,7 +182,7 @@ function NewAgents({ onCreated }: { onCreated: (k: GeneratedAgent[]) => void }) 
             <input className={inputCls} inputMode="numeric" value={count} onChange={(ev) => setCount(ev.target.value)} name="count" />
           </Field>
         </div>
-        <p className="text-xs text-neutral-500">
+        <p className="text-xs text-muted">
           Keys are generated in this browser. Only public keys go on-chain, {MAX_BATCH} per transaction at most. The cap only matters with the{' '}
           <span className="font-mono">pay</span> scope.
         </p>
@@ -229,27 +229,27 @@ function AgentRow({ a }: { a: AgentView }) {
   }
 
   return (
-    <li className="rounded-xl border border-neutral-800 p-3" data-testid="agent-row" data-status={s}>
+    <li className="rounded-xl border border-line p-3" data-testid="agent-row" data-status={s}>
       <button className="flex w-full items-start justify-between gap-2 text-left" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <div className="min-w-0">
           <div className="truncate font-medium">{a.label}</div>
-          <Mono className="text-neutral-500">{shortKey(a.agent_pubkey)}</Mono>
+          <Mono className="text-muted">{shortKey(a.agent_pubkey)}</Mono>
         </div>
         <Pill tone={tone(s)}>{label[s]}</Pill>
       </button>
       <div className="mt-2 flex flex-wrap gap-1">
         {a.scopes.map((sc) => (
-          <span key={sc} className="rounded bg-neutral-800 px-1.5 py-0.5 font-mono text-[11px] text-neutral-300">
+          <span key={sc} className="rounded border border-line bg-canvas px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
             {sc}
           </span>
         ))}
       </div>
-      <div className="mt-2 flex justify-between text-xs text-neutral-500">
+      <div className="mt-2 flex justify-between text-xs text-muted">
         <span>cap {umecToMec(a.daily_spend_cap, dec)} MEC/day</span>
         <span>until {fmtDate(a.expiry)}</span>
       </div>
       {open && s !== 'revoked' && s !== 'epoch' && (
-        <div className="mt-3 space-y-3 border-t border-neutral-800 pt-3">
+        <div className="mt-3 space-y-3 border-t border-line pt-3">
           <Field label="Label">
             <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} maxLength={32} />
           </Field>
@@ -287,7 +287,7 @@ function AgentRow({ a }: { a: AgentView }) {
                 Confirm revoke
               </Button>
             ) : (
-              <Button variant="ghost" className="text-red-400" onClick={() => setConfirmRevoke(true)}>
+              <Button variant="ghost" className="text-rose-600" onClick={() => setConfirmRevoke(true)}>
                 Revoke
               </Button>
             )}
@@ -308,11 +308,11 @@ function AgentsScreen() {
   const [filter, setFilter] = useState<'all' | AgentStatus>('active');
   const [fresh, setFresh] = useState<GeneratedAgent[] | null>(null);
 
-  if (principal.loading && !principal.data) return <p className="text-sm text-neutral-500">Loading…</p>;
+  if (principal.loading && !principal.data) return <p className="text-sm text-muted">Loading…</p>;
   if (!principal.data)
     return (
       <Card title="Agents">
-        <p className="text-sm text-neutral-400">
+        <p className="text-sm text-muted">
           Bind your ME ID first.{' '}
           <Link className="underline" href="/console">
             Go to Bind
@@ -334,7 +334,7 @@ function AgentsScreen() {
               key={f}
               onClick={() => setFilter(f)}
               aria-pressed={filter === f}
-              className={`min-h-9 shrink-0 rounded-full px-3 text-xs ${filter === f ? 'bg-neutral-100 text-neutral-950' : 'text-neutral-400 ring-1 ring-inset ring-neutral-800'}`}
+              className={`min-h-9 shrink-0 rounded-full px-3 text-xs ${filter === f ? 'bg-ink text-white' : 'text-muted ring-1 ring-inset ring-line'}`}
             >
               {f === 'all' ? 'All' : label[f]} {counts[f]}
             </button>
@@ -342,7 +342,7 @@ function AgentsScreen() {
         </div>
         <ErrorLine error={agents.error} />
         {shown.length === 0 ? (
-          <p className="text-sm text-neutral-500">{agents.loading ? 'Loading…' : 'No agents here.'}</p>
+          <p className="text-sm text-muted">{agents.loading ? 'Loading…' : 'No agents here.'}</p>
         ) : (
           <ul className="space-y-2">
             {shown.map((a) => (

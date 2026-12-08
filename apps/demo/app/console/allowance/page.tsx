@@ -30,11 +30,11 @@ function AllowanceScreen() {
   const [err, setErr] = useState<string | null>(null);
   const [tx, setTx] = useState<TxState>({ kind: 'idle' });
 
-  if (principal.loading && !principal.data) return <p className="text-sm text-neutral-500">Loading…</p>;
+  if (principal.loading && !principal.data) return <p className="text-sm text-muted">Loading…</p>;
   if (!principal.data)
     return (
       <Card title="Allowance">
-        <p className="text-sm text-neutral-400">
+        <p className="text-sm text-muted">
           Bind your ME ID first.{' '}
           <Link className="underline" href="/console">
             Go to Bind
@@ -92,12 +92,12 @@ function AllowanceScreen() {
             <span className="text-2xl font-semibold tabular-nums" data-testid="spent-today">
               {mec(spent)}
             </span>
-            <span className="text-sm text-neutral-500">
+            <span className="text-sm text-muted">
               of <span data-testid="human-cap">{cap === 0n ? 'no cap' : `${mec(cap)} MEC`}</span>
             </span>
           </div>
           <Bar value={Number(spent)} max={Number(cap)} label="Spent today" />
-          <p className="text-xs text-neutral-500">
+          <p className="text-xs text-muted">
             {cap === 0n
               ? 'No shared cap: agents can pay nothing until you set one.'
               : 'The contract refuses any payment that would pass this cap, whichever agent sends it. Resets at 00:00 UTC.'}
@@ -107,7 +107,7 @@ function AllowanceScreen() {
 
       <Card title="Change">
         <div className="space-y-3">
-          <div className="grid grid-cols-3 gap-1 rounded-xl bg-neutral-950 p-1" role="tablist">
+          <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-canvas p-1" role="tablist">
             {(['deposit', 'withdraw', 'cap'] as const).map((a) => (
               <button
                 key={a}
@@ -119,7 +119,7 @@ function AllowanceScreen() {
                   setTx({ kind: 'idle' });
                   setAmount(a === 'cap' && cap > 0n ? mec(cap) : '');
                 }}
-                className={`min-h-10 rounded-lg text-sm ${action === a ? 'bg-neutral-800 text-neutral-50' : 'text-neutral-500'}`}
+                className={`min-h-10 rounded-lg text-sm ${action === a ? 'bg-surface font-medium text-ink shadow-sm ring-1 ring-line' : 'text-muted'}`}
               >
                 {a === 'deposit' ? 'Deposit' : a === 'withdraw' ? 'Withdraw' : 'Set cap'}
               </button>
@@ -149,24 +149,24 @@ function AllowanceScreen() {
 
       <Card title="Recent payments">
         <ErrorLine error={pays.error} />
-        {pays.data && pays.data.length === 0 && <p className="text-sm text-neutral-500">No payments yet.</p>}
-        <ul className="divide-y divide-neutral-800">
+        {pays.data && pays.data.length === 0 && <p className="text-sm text-muted">No payments yet.</p>}
+        <ul className="divide-y divide-line">
           {pays.data?.map((p) => {
             const link = txLink(p.txHash);
             return (
               <li key={`${p.txHash}:${p.attrs.nonce}`} className="flex items-center justify-between gap-2 py-2 text-sm">
                 <div className="min-w-0">
                   <div className="tabular-nums">{mec(p.attrs.amount ?? '0')} MEC</div>
-                  <Mono className="text-xs text-neutral-500">
+                  <Mono className="text-xs text-muted">
                     to {shortKey(p.attrs.to ?? '', 8)} · agent {shortKey(p.attrs.agent ?? '', 4)}
                   </Mono>
                 </div>
                 {link ? (
-                  <a className="shrink-0 text-xs text-neutral-400 underline" href={link} target="_blank" rel="noreferrer">
+                  <a className="shrink-0 text-xs text-muted underline" href={link} target="_blank" rel="noreferrer">
                     #{p.height}
                   </a>
                 ) : (
-                  <span className="shrink-0 text-xs text-neutral-500">#{p.height}</span>
+                  <span className="shrink-0 text-xs text-muted">#{p.height}</span>
                 )}
               </li>
             );

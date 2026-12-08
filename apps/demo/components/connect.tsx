@@ -10,7 +10,7 @@ export function ConnectPanel() {
   return (
     <Card title="Connect">
       <div className="space-y-3">
-        <p className="text-sm text-neutral-400">
+        <p className="text-sm text-muted">
           Connect the wallet that holds your ME ID. In the ME Pass browser that is the ME Pass wallet; in Keplr, import the ME Pass mnemonic.
         </p>
         {w.providers.map((p) => (
@@ -19,7 +19,7 @@ export function ConnectPanel() {
           </Button>
         ))}
         {w.providers.length === 0 && (
-          <p className="text-sm text-neutral-500">
+          <p className="text-sm text-muted">
             No wallet found. Open this page in the ME Pass browser, or install{' '}
             <a className="underline" href="https://www.keplr.app/get" target="_blank" rel="noreferrer">
               Keplr
@@ -28,8 +28,8 @@ export function ConnectPanel() {
           </p>
         )}
         {config.devSigner && (
-          <details className="rounded-xl border border-amber-500/30 p-3" open={w.providers.length === 0}>
-            <summary className="cursor-pointer text-sm text-amber-300">Devnet mnemonic signer</summary>
+          <details className="rounded-xl border border-amber-200 p-3" open={w.providers.length === 0}>
+            <summary className="cursor-pointer text-sm text-amber-700">Devnet mnemonic signer</summary>
             <div className="mt-3 space-y-2">
               <Field label="Mnemonic" hint="Throwaway devnet keys only. Kept in memory, never stored.">
                 <textarea

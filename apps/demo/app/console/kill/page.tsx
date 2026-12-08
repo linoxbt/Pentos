@@ -23,11 +23,11 @@ function KillScreen() {
   const [tx, setTx] = useState<TxState>({ kind: 'idle' });
   const [took, setTook] = useState<number | null>(null);
 
-  if (principal.loading && !principal.data) return <p className="text-sm text-neutral-500">Loading…</p>;
+  if (principal.loading && !principal.data) return <p className="text-sm text-muted">Loading…</p>;
   if (!principal.data)
     return (
       <Card title="Kill switch">
-        <p className="text-sm text-neutral-400">
+        <p className="text-sm text-muted">
           Nothing to stop: bind your ME ID first.{' '}
           <Link className="underline" href="/console">
             Go to Bind
@@ -85,13 +85,13 @@ function KillScreen() {
               setTx({ kind: 'idle' });
             }}
             disabled={active === 0 && !!agents.data}
-            className="flex aspect-square w-full items-center justify-center rounded-full bg-red-600 text-2xl font-bold tracking-tight text-white shadow-[0_0_80px_-20px] shadow-red-600 active:scale-[0.98] disabled:bg-red-950 disabled:text-red-300 disabled:shadow-none"
+            className="flex aspect-square w-full items-center justify-center rounded-full bg-rose-600 text-2xl font-bold tracking-tight text-white shadow-[0_20px_60px_-15px] shadow-rose-600/60 ring-8 ring-rose-100 active:scale-[0.98] disabled:bg-rose-50 disabled:text-rose-700 disabled:shadow-none"
             data-testid="kill-button"
           >
             Stop all agents
           </button>
         ) : (
-          <Card className="border-red-600/60">
+          <Card className="border-rose-200">
             <div className="space-y-3">
               <p className="text-base">
                 Revoke all <strong>{active}</strong> agents at every Pentos service, at once. Payments fail immediately; gateways refuse within
@@ -107,7 +107,7 @@ function KillScreen() {
           </Card>
         )}
         <TxNotice state={tx} />
-        {took !== null && tx.kind === 'ok' && <p className="text-xs text-neutral-500">Confirmed on-chain {(took / 1000).toFixed(1)} s after you approved (includes wallet polling). Gateways drop these agents on the event, usually well under a second later.</p>}
+        {took !== null && tx.kind === 'ok' && <p className="text-xs text-muted">Confirmed on-chain {(took / 1000).toFixed(1)} s after you approved (includes wallet polling). Gateways drop these agents on the event, usually well under a second later.</p>}
       </div>
     </>
   );

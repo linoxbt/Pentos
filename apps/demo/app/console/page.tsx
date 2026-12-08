@@ -71,35 +71,35 @@ function BindScreen() {
         <div className="space-y-3">
           <div data-testid="me-id-status">{status}</div>
           <div>
-            <div className="text-xs text-neutral-500">Checking address</div>
-            <Mono className="text-neutral-200">
+            <div className="text-xs text-muted">Checking address</div>
+            <Mono className="text-ink-2">
               <span data-testid="checked-address">{w.address}</span>
             </Mono>
           </div>
           {p && (
             <dl className="grid grid-cols-2 gap-3 text-sm">
               <div>
-                <dt className="text-xs text-neutral-500">Binding valid until</dt>
+                <dt className="text-xs text-muted">Binding valid until</dt>
                 <dd data-testid="binding-expiry">{fmtDate(p.attested_until)}</dd>
               </div>
               <div>
-                <dt className="text-xs text-neutral-500">ME ID (did_hash)</dt>
+                <dt className="text-xs text-muted">ME ID (did_hash)</dt>
                 <dd>
                   <Mono>{shortKey(p.did_hash, 6)}</Mono>
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-neutral-500">Active agents</dt>
+                <dt className="text-xs text-muted">Active agents</dt>
                 <dd>{p.agent_count}</dd>
               </div>
               <div>
-                <dt className="text-xs text-neutral-500">Revocations</dt>
+                <dt className="text-xs text-muted">Revocations</dt>
                 <dd>{p.revocations}</dd>
               </div>
             </dl>
           )}
           {check.data?.kind === 'none' && (
-            <p className="text-sm text-neutral-400">
+            <p className="text-sm text-muted">
               The ME ID is bound to your ME Pass wallet address. If you connected Keplr with a different mnemonic, import the ME Pass mnemonic or open
               this page in the ME Pass browser.
             </p>
@@ -118,7 +118,7 @@ function BindScreen() {
           <TxNotice state={tx} />
         </div>
       </Card>
-      <p className="px-1 text-xs leading-relaxed text-neutral-500">
+      <p className="px-1 text-xs leading-relaxed text-muted">
         Binding records a hash of your ME ID on {config.chain.chainId}. One ME ID binds to one address, so every agent you register is counted
         as you at every Pentos service. Bindings last 7 days; refresh keeps your agents.
       </p>

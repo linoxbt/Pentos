@@ -1,9 +1,10 @@
 'use client';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { PentosMark } from './logo';
 
 const LINKS = [
-  { href: '/', label: 'Home' },
+  { href: '/', label: 'Overview' },
   { href: '/console', label: 'Console' },
   { href: '/ticketdrop', label: 'TicketDrop' },
   { href: '/live', label: 'Live' },
@@ -14,26 +15,32 @@ export function SiteNav() {
   const path = usePathname() || '/';
   const isActive = (href: string) => (href === '/' ? path === '/' : path === href || path.startsWith(`${href}/`));
   return (
-    <header className="sticky top-0 z-30 h-12 border-b border-neutral-900 bg-neutral-950/90 backdrop-blur">
-      <div className="flex h-full items-center gap-2 px-3 sm:gap-4 sm:px-6">
-        <Link href="/" className="text-base font-semibold tracking-tight text-neutral-50">
-          Pentos
+    <header className="sticky top-0 z-30 h-14 border-b border-line bg-surface/85 backdrop-blur-md">
+      <div className="mx-auto flex h-full max-w-6xl items-center gap-3 px-4 sm:px-6">
+        <Link href="/" className="flex shrink-0 items-center gap-2 text-ink" aria-label="Pentos home">
+          <PentosMark className="h-6 w-6 text-brand" />
+          <span className="text-[17px] font-semibold tracking-tight max-[379px]:hidden">Pentos</span>
         </Link>
-        <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto" aria-label="Main">
+        <nav className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto sm:justify-center sm:gap-1" aria-label="Main">
           {LINKS.map((l) => (
             <Link
               key={l.href}
               href={l.href}
               aria-current={isActive(l.href) ? 'page' : undefined}
-              className={`shrink-0 rounded-lg px-2 py-1.5 text-sm sm:px-2.5 ${isActive(l.href) ? 'bg-neutral-800 text-neutral-50' : 'text-neutral-400 hover:text-neutral-100'}`}
+              className={`shrink-0 rounded-lg px-2 py-1.5 text-[13px] transition-colors sm:px-3 sm:text-sm ${
+                isActive(l.href) ? 'font-medium text-ink' : 'text-muted hover:text-ink'
+              }`}
             >
               {l.label}
             </Link>
           ))}
         </nav>
-        <a href="https://github.com/linoxbt/Pentos" className="hidden shrink-0 text-sm text-neutral-500 hover:text-neutral-200 sm:block">
+        <a href="https://github.com/linoxbt/Pentos" className="hidden shrink-0 text-sm text-muted hover:text-ink md:block">
           GitHub
         </a>
+        <Link href="/console" className="hidden shrink-0 rounded-lg bg-brand px-3.5 py-2 text-sm font-medium text-white hover:bg-brand-600 md:block">
+          Open console
+        </Link>
       </div>
     </header>
   );

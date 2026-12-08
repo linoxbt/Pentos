@@ -79,39 +79,39 @@ function ServiceCard({ origin, didHash, epochSecs }: { origin: string; didHash: 
       right={d?.onchain ? <Pill tone={d.onchain.verified ? 'ok' : 'neutral'}>{d.onchain.verified ? 'Verified service' : 'Unverified'}</Pill> : null}
     >
       <ErrorLine error={info.error} />
-      {!d && !info.error && <p className="text-sm text-neutral-500">Loading…</p>}
+      {!d && !info.error && <p className="text-sm text-muted">Loading…</p>}
       {d && (
         <div className="space-y-4">
           {d.usage ? (
             <div className="space-y-2" data-testid="service-usage">
               <div className="flex items-baseline justify-between">
                 <span className="text-2xl font-semibold tabular-nums">{d.usage.used}</span>
-                <span className="text-sm text-neutral-500">
+                <span className="text-sm text-muted">
                   of {d.usage.quota} units per {d.usage.window === '1d' ? 'day' : d.usage.window === '1h' ? 'hour' : 'minute'}
                 </span>
               </div>
               <Bar value={d.usage.used} max={d.usage.quota} label="Units used" />
-              <p className="text-xs text-neutral-500">Shared by all your agents. Resets {new Date(d.usage.resets_at * 1000).toLocaleTimeString()}.</p>
+              <p className="text-xs text-muted">Shared by all your agents. Resets {new Date(d.usage.resets_at * 1000).toLocaleTimeString()}.</p>
             </div>
           ) : (
-            <p className="text-sm text-neutral-500">This gateway does not publish live usage.</p>
+            <p className="text-sm text-muted">This gateway does not publish live usage.</p>
           )}
           {d.onchain && d.onchain.policy_hash !== d.disc.policy_hash && (
-            <p className="text-sm text-red-400">The policy this gateway serves does not match the hash registered on-chain.</p>
+            <p className="text-sm text-rose-600">The policy this gateway serves does not match the hash registered on-chain.</p>
           )}
           <div>
-            <div className="mb-1 text-xs text-neutral-500">Last receipts (epoch {epochSecs} s)</div>
+            <div className="mb-1 text-xs text-muted">Last receipts (epoch {epochSecs} s)</div>
             {d.receipts.length === 0 ? (
-              <p className="text-sm text-neutral-500">None in the last {RECENT_EPOCHS} epochs.</p>
+              <p className="text-sm text-muted">None in the last {RECENT_EPOCHS} epochs.</p>
             ) : (
-              <ul className="divide-y divide-neutral-800 text-sm">
+              <ul className="divide-y divide-line text-sm">
                 {d.receipts.map(({ epoch: e, r }) => (
                   <li key={e} className="flex items-center justify-between gap-2 py-2">
                     <div>
                       <div className="tabular-nums">#{e}</div>
-                      <Mono className="text-xs text-neutral-500">root {shortKey(r.merkle_root, 6)}</Mono>
+                      <Mono className="text-xs text-muted">root {shortKey(r.merkle_root, 6)}</Mono>
                     </div>
-                    <button className="text-xs text-neutral-300 underline" onClick={() => void fetchProof(e)} disabled={busy}>
+                    <button className="text-xs text-ink-2 underline" onClick={() => void fetchProof(e)} disabled={busy}>
                       {r.total_units} units · check mine
                     </button>
                   </li>
@@ -134,7 +134,7 @@ function ServiceCard({ origin, didHash, epochSecs }: { origin: string; didHash: 
             </Button>
           </form>
           {check && (
-            <p className={`text-sm ${check.ok ? 'text-green-400' : 'text-red-400'}`} data-testid="proof-result">
+            <p className={`text-sm ${check.ok ? 'text-emerald-600' : 'text-rose-600'}`} data-testid="proof-result">
               {check.text}
             </p>
           )}
@@ -150,11 +150,11 @@ function UsageScreen() {
   const rep = useAsync(() => chain.reputation(w.address!), [w.address, w.revision]);
   const cfg = useAsync(() => chain.config(), []);
 
-  if (principal.loading && !principal.data) return <p className="text-sm text-neutral-500">Loading…</p>;
+  if (principal.loading && !principal.data) return <p className="text-sm text-muted">Loading…</p>;
   if (!principal.data)
     return (
       <Card title="Usage">
-        <p className="text-sm text-neutral-400">
+        <p className="text-sm text-muted">
           Bind your ME ID first.{' '}
           <Link className="underline" href="/console">
             Go to Bind
@@ -177,7 +177,7 @@ function UsageScreen() {
       </Card>
       {config.services.length === 0 && (
         <Card title="Services">
-          <p className="text-sm text-neutral-500">No services configured (NEXT_PUBLIC_PENTOS_SERVICES).</p>
+          <p className="text-sm text-muted">No services configured (NEXT_PUBLIC_PENTOS_SERVICES).</p>
         </Card>
       )}
       {cfg.data &&

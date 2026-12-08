@@ -1,136 +1,466 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import './landing.css';
+import type { ReactNode } from 'react';
+import { HeroMock } from '@/components/landing/hero-mock';
+import { PentosMark } from '@/components/logo';
 
 export const metadata: Metadata = {
-  title: 'Pentos: 50 agents. 1 human. 1 shared quota.',
+  title: 'Pentos: every AI agent answers to a human',
   description:
     'Pentos binds AI agents to the verified human who answers for them. One shared quota, one spending cap and one kill switch per human, on ME Hub.',
 };
 
+const REPO = 'https://github.com/linoxbt/Pentos';
+
+function Eyebrow({ children, dark = false }: { children: ReactNode; dark?: boolean }) {
+  return (
+    <span
+      className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-medium ${
+        dark ? 'border-white/15 bg-white/5 text-white/80' : 'border-line bg-surface text-ink-2'
+      }`}
+    >
+      {children}
+    </span>
+  );
+}
+
+function Check({ children }: { children: ReactNode }) {
+  return (
+    <li className="flex items-start gap-2">
+      <svg viewBox="0 0 24 24" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="M5 12.5l4.5 4.5L19 7.5" />
+      </svg>
+      <span>{children}</span>
+    </li>
+  );
+}
+
+/* ---------- the problem: one human, many keys ---------- */
+const incidents = [
+  { t: 'Key #12 bought 2 tickets', c: 'sm:top-[6%] sm:left-[3%]' },
+  { t: 'Key #37 bought 2 tickets', c: 'sm:top-[6%] sm:right-[3%]' },
+  { t: 'Faucet drained by one person', c: 'sm:top-[44%] sm:left-0' },
+  { t: '40 payments over budget', c: 'sm:top-[44%] sm:right-0' },
+  { t: 'Scraped /attendees ×3', c: 'sm:bottom-[6%] sm:left-[6%]' },
+  { t: 'No way to stop them', c: 'sm:bottom-[6%] sm:right-[6%]' },
+];
+
+/* ---------- bento ---------- */
+function BentoCard({ title, body, tint, children, className = '' }: { title: string; body: string; tint: string; children: ReactNode; className?: string }) {
+  return (
+    <div className={`flex flex-col justify-between overflow-hidden rounded-2xl border border-line p-6 ${tint} ${className}`}>
+      <div>
+        <h3 className="text-lg font-semibold tracking-tight text-ink">{title}</h3>
+        <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-muted">{body}</p>
+      </div>
+      <div className="mt-6">{children}</div>
+    </div>
+  );
+}
+
+const faqs = [
+  {
+    q: 'How is this different from rate limiting by API key?',
+    a: 'A key costs nothing to make, so per-key limits reward whoever runs the most keys. Pentos limits per verified human: every agent key is registered on-chain under one ME ID, and the gateway charges all of them against one shared counter.',
+  },
+  {
+    q: 'What stops one person from using 50 ME IDs?',
+    a: 'Advanced ME ID is a verified identity, and the contract allows one principal per DID and one DID per address. The attestor signs each binding, and bindings expire, so they are re-checked.',
+  },
+  {
+    q: 'Do agents hold money or a wallet?',
+    a: 'No. Agents sign payment intents with their own key; the relayer submits them, and the contract pays from the human’s vault only within the agent’s cap and the human’s shared daily cap.',
+  },
+  {
+    q: 'What happens when the human hits the kill switch?',
+    a: 'RevokeAll bumps the human’s epoch in one transaction, which invalidates every agent at once. Gateways hear the contract event over the websocket and refuse all of them; on the devnet that took 0.52 to 0.78 s for 50 agents.',
+  },
+  {
+    q: 'Can an MCP agent use it?',
+    a: 'Yes. The Pentos MCP server gives any MCP client signed fetch, quota and pay tools. It has no tool that can register, revoke or raise limits, so a model can never widen its own permissions.',
+  },
+  {
+    q: 'Is it live on the ME testnet?',
+    a: 'Not yet. Everything has run end to end on a local ME Hub devnet, three times with identical results. The testnet deployment is waiting on public RPC endpoints; until then this site shows the console and TicketDrop’s Mode A.',
+  },
+];
+
 export default function Home() {
   return (
-    <div className="landing">
-      <div className="wrap">
-        <div className="hero">
-          <div>
-            <div className="eyebrow">MetaEarth Hackathon 2026 · HARBOR · AI &amp; Trust Infrastructure</div>
-            <h1>50 agents.<br />1 human.<br /><em>1 shared quota.</em></h1>
-            <p className="lede">Pentos binds every AI agent to the verified human who answers for it. Services that run the Pentos gateway count quotas, spending and accountability per human, so one person with 50 agents gets one share, not fifty. One on-chain kill switch stops them all.</p>
-            <div className="cta">
-              <Link className="btn primary" href="/console">Open the console</Link>
-              <a className="btn" href="#results">See the recorded runs</a>
-            </div>
+    <div className="bg-surface">
+      {/* ---------------- hero ---------------- */}
+      <section className="bg-grid relative overflow-hidden">
+        <div className="mx-auto max-w-6xl px-4 pt-16 text-center sm:px-6 sm:pt-24">
+          <Eyebrow>
+            <span className="mr-2 h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            MetaEarth HARBOR 2026 · AI &amp; Trust Infrastructure
+          </Eyebrow>
+          <h1 className="mx-auto mt-6 max-w-4xl text-[44px] leading-[1.02] font-semibold tracking-[-0.035em] text-ink sm:text-7xl">
+            Every AI agent
+            <br />
+            answers to a human.
+          </h1>
+          <p className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-muted">
+            Pentos binds agents to the verified ME ID behind them. Services count quota, spending and blame per human, so
+            one person with 50 agents gets one share, not fifty. One tap stops them all.
+          </p>
+          <div className="mt-9 flex flex-wrap justify-center gap-3">
+            <Link href="/console" className="rounded-xl bg-brand px-5 py-3 text-[15px] font-medium text-white shadow-[0_8px_24px_-8px] shadow-brand/60 hover:bg-brand-600">
+              Open the console
+            </Link>
+            <Link href="/live" className="rounded-xl border border-brand/40 bg-surface px-5 py-3 text-[15px] font-medium text-brand hover:border-brand">
+              Watch it live
+            </Link>
           </div>
-          <div>
-            <div className="grid50" aria-label="50 agents of one human: 2 bought a ticket, 48 refused">
-              <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
-              <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
-              <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
-              <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
-              <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span className="ok"></span><span className="ok"></span>
-            </div>
-            <p>One human's 50 agents vs a limit of 2 per human: 2 served, 48 × <span className="r">human_quota_exhausted</span></p>
-          </div>
+          <ul className="mt-6 flex flex-wrap justify-center gap-x-6 gap-y-2 font-mono text-[11px] tracking-wider text-muted uppercase">
+            <li>✓ One ME ID, one principal</li>
+            <li>✓ On-chain kill switch</li>
+            <li>✓ MCP ready</li>
+          </ul>
         </div>
 
-        <section>
-          <h2>The problem</h2>
-          <p className="sub">AI agents are legitimate traffic. But free tiers, limited drops, faucets and votes limit per account or per API key, so one person running 50 agents takes 50 shares of everything. Blocking agents punishes everyone; ignoring them rewards whoever runs the most.</p>
-        </section>
-
-        <section id="how">
-          <h2>How it works</h2>
-          <p className="sub">A CosmWasm contract on ME Hub holds the registry, the money and the rules. A gateway in front of any service enforces them per human.</p>
-          <div className="cols3">
-            <div className="card"><div className="n">01 · Bind</div><h3>One ME ID, one principal</h3><p>The human binds their address to their ME ID. The attestor signs, the contract verifies, and a DID can own only one principal.</p></div>
-            <div className="card"><div className="n">02 · Register</div><h3>Agents with scopes and caps</h3><p>Up to 50 agent keys per transaction, each with scopes, a daily spending cap and an expiry. Keys are made in the browser; only public keys go on-chain.</p></div>
-            <div className="card"><div className="n">03 · Gate</div><h3>A shared quota, atomically</h3><p>Every request is signed by the agent. The gateway resolves its human and charges one shared counter in a single Lua script, so 200 concurrent requests never oversell.</p></div>
-            <div className="card"><div className="n">04 · Pay</div><h3>A shared spending cap</h3><p>Agents pay from the human's MEC vault through a relayer. The contract enforces one daily cap across all of that human's agents.</p></div>
-            <div className="card"><div className="n">05 · Account</div><h3>Receipts and reputation</h3><p>Each epoch the gateway posts a Merkle root of usage; anyone can verify their own inclusion proof. Abuse reports lower the human's reputation.</p></div>
-            <div className="card"><div className="n">06 · Kill</div><h3>One switch, every agent</h3><p>RevokeAll bumps the human's epoch. Gateways hear the event over the websocket and refuse every agent at once.</p></div>
+        <div className="relative mx-auto mt-16 max-w-6xl px-4 pb-0 sm:px-6">
+          {/* colour bands behind the lower half of the product shot */}
+          <div className="absolute inset-x-0 bottom-0 h-[45%]" aria-hidden>
+            <div className="h-1/3 bg-amber-400" />
+            <div className="h-1/3 bg-brand" />
+            <div className="h-1/3 bg-emerald-500" />
           </div>
-        </section>
-
-        <section id="results">
-          <h2>Results: the demo, end to end, three times</h2>
-          <p className="sub">The full demo script ran three times in a row on a local ME Hub devnet (wasmd 0.43, wasmvm 1.4, prefix <span className="mono">me</span>), each run with fresh humans and its own service. Every assertion passed, and all three runs produced identical outcomes.</p>
-          <div className="tablebox">
-            <table>
-              <thead><tr><th>Scene</th><th>Outcome (all 3 runs)</th></tr></thead>
-              <tbody>
-                <tr><td>Mode A: per-API-key limits, 50 keys × 2 tries</td><td className="big"><span className="r">20 of 20 tickets</span> swept by one person</td></tr>
-                <tr><td>Mode B: Pentos, the same human's 50 agents</td><td className="big"><span className="g">2 ok</span> · <span className="r">48 human_quota_exhausted</span></td></tr>
-                <tr><td>A teammate (a second human) in Mode B</td><td className="big"><span className="g">ok, ok</span>, then quota exhausted</td></tr>
-                <tr><td>An MCP agent of the first human</td><td className="big"><span className="r">429 human_quota_exhausted</span></td></tr>
-                <tr><td>50 concurrent payments of 0.01 MEC, cap 0.1 MEC</td><td className="big"><span className="g">10 land</span> · <span className="r">40 HumanCapExceeded</span></td></tr>
-                <tr><td>An agent reads outside its scope 3 times</td><td className="big">auto report · reputation <span className="a">500 → 400</span></td></tr>
-                <tr><td>Epoch receipt</td><td className="big">personal Merkle proof <span className="g">verifies</span> on-chain</td></tr>
-                <tr><td>Kill switch: RevokeAll while all 50 agents probe</td><td className="big"><span className="g">50/50 refused in 0.52 to 0.78 s</span></td></tr>
-              </tbody>
-            </table>
+          <div className="relative pb-12">
+            <HeroMock />
           </div>
-          <p className="sub" style={{ marginTop: 16 }}>Contract <span className="mono">me1nc5tatafv6eyq7llkr2gv50ff9e22mnf70qgjlv737ktmt4eswrq56km49</span> (code ID 2). Every transaction hash, for bind, register, pay, report, receipt and revoke_all in all three runs, is in the <a href="https://github.com/linoxbt/Pentos#run-records">README run records</a>.</p>
-        </section>
+        </div>
+      </section>
 
-        <section id="demo">
-          <h2>TicketDrop, live</h2>
-          <p className="sub">The demo service sells 20 tickets to "HARBOR Demo Night". <span className="mono">/live</span> is the big-screen view: sales counter, one cell per agent, on-chain feed and the kill-switch timer. These are screenshots from run 1.</p>
-          <div className="shots">
-            <figure><img src="/img/run1-1-mode-a.png" alt="Mode A: all 20 tickets sold to one person's API keys" loading="lazy" /><figcaption>Mode A: per-key limits. One person's 50 keys take all 20 tickets.</figcaption></figure>
-            <figure><img src="/img/run1-2-mode-b.png" alt="Mode B: 2 agents green, 48 red" loading="lazy" /><figcaption>Mode B: Pentos. 2 green, 48 refused; the teammate still buys 2.</figcaption></figure>
-            <figure><img src="/img/run1-3-pay.png" alt="Payments: 10 land, 40 revert" loading="lazy" /><figcaption>50 concurrent payments against a 0.1 MEC cap: exactly 10 land.</figcaption></figure>
-            <figure><img src="/img/run1-4-kill.png" alt="Kill switch: all 50 agents refused in 0.78 s" loading="lazy" /><figcaption>One RevokeAll: all 50 agents refused 0.78 s after broadcast.</figcaption></figure>
+      {/* ---------------- built on ---------------- */}
+      <section className="border-y border-line bg-surface py-8">
+        <div className="mx-auto max-w-6xl px-4 text-center sm:px-6">
+          <p className="text-sm text-muted">Built on ME Network</p>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-x-10 gap-y-3 font-medium text-ink-2">
+            {['ME ID', 'ME Hub', 'CosmWasm', 'MEC vault', 'ME Pass', 'Model Context Protocol'].map((t) => (
+              <span key={t} className="flex items-center gap-2 text-[15px]">
+                <PentosMark className="h-4 w-4 text-faint" />
+                {t}
+              </span>
+            ))}
           </div>
+        </div>
+      </section>
 
-          <h2 style={{ marginTop: 48 }}>The console</h2>
-          <p className="sub">The human's app, built for a phone in the ME Pass browser: bind, agents, allowance, usage with in-browser proof checks, and the kill switch.</p>
-          <div className="phones">
-            <figure><img src="/img/4-agents.png" alt="Agents screen" loading="lazy" /><figcaption>Agents: scopes, caps, expiry</figcaption></figure>
-            <figure><img src="/img/6-usage.png" alt="Usage screen" loading="lazy" /><figcaption>Usage and reputation</figcaption></figure>
-            <figure><img src="/img/8-kill-after.png" alt="Kill screen after RevokeAll" loading="lazy" /><figcaption>Kill switch, confirmed on-chain</figcaption></figure>
-          </div>
-        </section>
-
-        <section>
-          <h2>Try it</h2>
-          <p className="notice">
-            Status: everything above ran on a local ME Hub devnet. The ME testnet (<span className="mono">mechain_400-1</span>) deployment is
-            pending its public RPC endpoints, so on this site TicketDrop&apos;s Mode A works and the console shows its screens, but chain
-            actions wait for the testnet.
+      {/* ---------------- the problem ---------------- */}
+      <section className="bg-night text-white">
+        <div className="mx-auto max-w-6xl px-4 py-24 text-center sm:px-6">
+          <Eyebrow dark>The problem</Eyebrow>
+          <h2 className="mx-auto mt-5 max-w-3xl text-3xl font-semibold tracking-tight sm:text-5xl sm:leading-[1.08]">
+            One person, fifty agents.
+            <br />
+            Fifty shares of everything.
+          </h2>
+          <p className="mx-auto mt-5 max-w-2xl text-white/60">
+            Agents are legitimate traffic. But drops, free tiers, faucets and votes limit per account or per key, and keys
+            are free. Block agents and you punish everyone; ignore them and the biggest swarm wins.
           </p>
-          <div className="links" style={{ marginTop: 20 }}>
-            <Link href="/console">
-              <div className="card">
-                <h3>Console →</h3>
-                <p>Bind, agents, allowance, usage, kill switch</p>
-              </div>
-            </Link>
-            <Link href="/ticketdrop">
-              <div className="card">
-                <h3>TicketDrop →</h3>
-                <p>The demo service: 20 tickets, Mode A vs Mode B</p>
-              </div>
-            </Link>
-            <Link href="/live">
-              <div className="card">
-                <h3>/live →</h3>
-                <p>The split-screen view for the big screen</p>
-              </div>
-            </Link>
+
+          <div className="relative mx-auto mt-14 max-w-3xl sm:h-80">
+            <div className="absolute top-1/2 left-1/2 hidden aspect-square h-[115%] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/10 sm:block" aria-hidden />
+            <div className="absolute top-1/2 left-1/2 hidden aspect-square h-[70%] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/5 sm:block" aria-hidden />
+            <div className="flex flex-col items-center sm:absolute sm:top-1/2 sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2">
+              <span className="flex h-16 w-16 items-center justify-center rounded-full bg-brand shadow-[0_0_60px_-5px] shadow-brand">
+                <PentosMark className="h-9 w-9 text-white" />
+              </span>
+              <span className="mt-3 text-sm font-medium">One human</span>
+              <span className="font-mono text-[11px] text-white/40">50 keys, no owner on record</span>
+            </div>
+            <div className="mt-8 flex flex-wrap justify-center gap-2 sm:mt-0 sm:block">
+              {incidents.map((x) => (
+                <span key={x.t} className={`flex items-center gap-2 rounded-lg border border-white/10 bg-night-2 px-3 py-1.5 text-xs text-white/80 sm:absolute ${x.c}`}>
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                  {x.t}
+                </span>
+              ))}
+            </div>
           </div>
-          <p className="sub" style={{ marginTop: 20 }}>
-            Source, docs and local run steps: <a href="https://github.com/linoxbt/Pentos">github.com/linoxbt/Pentos</a>
-          </p>
-        </section>
 
-        <section>
-          <h2>Built with ME</h2>
-          <p className="sub">ME ID through the DID module (verified in-contract via attestor signatures) · the <span className="mono">pentos</span> CosmWasm contract on ME Hub · MEC vault and payments · contract events for real-time revocation · on-chain receipts and reports · an agent SDK and an MCP server so any MCP agent can act under Pentos.</p>
-        </section>
+          <div className="mt-14 grid gap-4 text-left md:grid-cols-3">
+            {[
+              { tag: 'Sybil by default', tc: 'bg-rose-500', t: 'Per-key limits reward the biggest swarm', b: 'In Mode A, one person’s 50 API keys bought all 20 tickets in 0.3 s. Nobody else got one.', bar: 'bg-rose-500' },
+              { tag: 'Runaway spend', tc: 'bg-amber-500', t: 'Fifty agents, fifty budgets', b: 'Per-agent caps add up. Without a cap per human, 50 small allowances become one large bill.', bar: 'bg-amber-400' },
+              { tag: 'No off switch', tc: 'bg-brand', t: 'Stopping a swarm takes fifty calls', b: 'Revoking keys one service at a time is slow and incomplete. The human needs one switch that works everywhere.', bar: 'bg-brand' },
+            ].map((c, i) => (
+              <div key={c.tag} className="rounded-2xl border border-white/10 bg-night-2 p-6">
+                <span className={`rounded-md px-2 py-0.5 text-[11px] font-medium text-white ${c.tc}`}>{c.tag}</span>
+                <h3 className="mt-4 text-lg font-semibold">{c.t}</h3>
+                <p className="mt-2 text-sm text-white/55">{c.b}</p>
+                <div className="mt-6 flex h-10 items-end gap-[3px]">
+                  {Array.from({ length: 28 }, (_, k) => (
+                    <span
+                      key={k}
+                      className={`w-1 rounded-full ${k === 27 ? c.bar : 'bg-white/15'}`}
+                      style={{ height: `${i === 2 ? 30 : Math.min(100, 8 + ((k * (i + 2)) % 23) * 2 + (k > 20 ? (k - 20) * 9 : 0))}%` }}
+                    />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
 
-        <footer>Pentos · MIT licensed · MetaEarth Hackathon 2026, HARBOR track</footer>
-      </div>
+      {/* ---------------- how it works ---------------- */}
+      <section id="how" className="bg-grid border-b border-line">
+        <div className="mx-auto max-w-6xl px-4 py-24 text-center sm:px-6">
+          <Eyebrow>How it works</Eyebrow>
+          <h2 className="mx-auto mt-5 max-w-2xl text-3xl font-semibold tracking-tight text-ink sm:text-5xl sm:leading-[1.08]">
+            From a verified human to a fleet with limits
+          </h2>
+          <p className="mx-auto mt-4 max-w-xl text-muted">Four steps. The rules live in one contract on ME Hub; any service enforces them with one middleware.</p>
+          <div className="mt-12 grid gap-4 text-left sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              { s: 'Step 1', t: 'Bind', b: 'Connect ME Pass. The attestor checks your ME ID and the contract binds one DID to one principal.' },
+              { s: 'Step 2', t: 'Register', b: 'Create up to 50 agent keys in one transaction, each with scopes, a daily cap and an expiry.' },
+              { s: 'Step 3', t: 'Gate', b: 'Agents sign every request. The gateway finds their human and charges one shared quota, atomically.' },
+              { s: 'Step 4', t: 'Revoke', b: 'One RevokeAll invalidates every agent. Gateways hear it on-chain and refuse them within a second.' },
+            ].map((x, i) => (
+              <div key={x.t} className={`rounded-2xl border bg-surface p-6 ${i === 3 ? 'border-brand/50 shadow-[0_10px_30px_-15px] shadow-brand/40' : 'border-line'}`}>
+                <span className="rounded-md bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand">{x.s}</span>
+                <h3 className="mt-10 text-lg font-semibold text-ink">{x.t}</h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-muted">{x.b}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ---------------- platform bento ---------------- */}
+      <section className="bg-surface">
+        <div className="mx-auto max-w-6xl px-4 py-24 sm:px-6">
+          <div className="text-center">
+            <Eyebrow>Platform</Eyebrow>
+            <h2 className="mx-auto mt-5 max-w-2xl text-3xl font-semibold tracking-tight text-ink sm:text-5xl sm:leading-[1.08]">
+              Everything a service needs to trust agent traffic
+            </h2>
+          </div>
+          <div className="mt-12 grid gap-4 md:grid-cols-3">
+            <BentoCard
+              className="md:col-span-2"
+              tint="bg-gradient-to-br from-amber-50 to-orange-50/40"
+              title="Shared quota, per human"
+              body="Two tickets per human means two, whether they send one agent or fifty. One Lua script checks and charges the human and the agent counters together, so 200 concurrent requests never oversell."
+            >
+              <div className="grid gap-2 font-mono text-[12px] sm:grid-cols-2">
+                <div className="rounded-xl border border-line bg-surface p-3 shadow-sm">
+                  <div className="text-faint">POST /tickets · agent 49</div>
+                  <div className="mt-1 text-emerald-700">201 · remaining 1</div>
+                </div>
+                <div className="rounded-xl border border-line bg-surface p-3 shadow-sm">
+                  <div className="text-faint">POST /tickets · agent 37</div>
+                  <div className="mt-1 text-rose-600">429 · human_quota_exhausted</div>
+                </div>
+              </div>
+            </BentoCard>
+            <BentoCard tint="bg-gradient-to-br from-violet-50 to-brand-soft" title="One kill switch" body="RevokeAll moves the human’s epoch. Every agent, every service, one transaction.">
+              <div className="rounded-xl border border-line bg-surface p-3 shadow-sm">
+                <div className="flex justify-between font-mono text-[11px] text-muted">
+                  <span>broadcast</span>
+                  <span>50 / 50 refused</span>
+                </div>
+                <div className="relative mt-3 h-1.5 rounded-full bg-brand-soft">
+                  <div className="absolute inset-y-0 left-0 w-[62%] rounded-full bg-brand" />
+                  <div className="absolute top-1/2 left-[62%] h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-brand bg-surface" />
+                </div>
+                <div className="mt-2 text-right font-mono text-sm font-medium text-brand">0.78 s</div>
+              </div>
+            </BentoCard>
+            <BentoCard tint="bg-gradient-to-br from-sky-50 to-white" title="Spending cap, enforced on-chain" body="Agents pay from the human’s MEC vault. The contract holds one daily cap across all of them.">
+              <div className="rounded-xl border border-line bg-surface p-3 shadow-sm">
+                <div className="flex justify-between text-xs text-muted">
+                  <span>Today</span>
+                  <span className="font-mono text-ink">0.10 / 0.10 MEC</span>
+                </div>
+                <div className="mt-2 h-2 rounded-full bg-sky-100">
+                  <div className="h-full w-full rounded-full bg-sky-500" />
+                </div>
+                <div className="mt-2 font-mono text-[11px] text-muted">50 pays → 10 land, 40 HumanCapExceeded</div>
+              </div>
+            </BentoCard>
+            <BentoCard tint="bg-gradient-to-br from-emerald-50 to-white" title="Receipts you can check" body="Each epoch’s usage becomes a Merkle root on-chain. Anyone verifies their own line with a proof.">
+              <div className="rounded-xl border border-line bg-surface p-3 font-mono text-[11px] shadow-sm">
+                <div className="flex justify-between">
+                  <span className="text-muted">epoch 2994480</span>
+                  <span className="rounded-full bg-emerald-50 px-2 text-emerald-700 ring-1 ring-emerald-200">verified</span>
+                </div>
+                <div className="mt-2 text-ink-2">my units 2 · total 4 · humans 2</div>
+              </div>
+            </BentoCard>
+            <BentoCard tint="bg-gradient-to-br from-rose-50 to-white" title="Reports and reputation" body="Out-of-scope calls are reported with evidence. Verified services lower the human’s score.">
+              <div className="rounded-xl border border-line bg-surface p-3 shadow-sm">
+                <div className="flex items-baseline justify-between">
+                  <span className="text-xs text-muted">Reputation</span>
+                  <span className="font-mono text-sm">
+                    <span className="text-faint line-through">500</span> <span className="font-semibold text-rose-600">400</span>
+                  </span>
+                </div>
+                <div className="mt-2 font-mono text-[11px] text-muted">3 × scope_denied → Report</div>
+              </div>
+            </BentoCard>
+          </div>
+          <div className="mt-4 grid gap-4 md:grid-cols-2">
+            <BentoCard tint="bg-canvas" title="An MCP server for any agent" body="Claude and other MCP clients act under Pentos with signed fetch, quota and pay tools, and nothing that widens their own permissions.">
+              <div className="flex flex-wrap gap-2 font-mono text-[12px]">
+                {['pentos_whoami', 'pentos_discover', 'pentos_fetch', 'pentos_quota', 'pentos_pay'].map((t) => (
+                  <span key={t} className="rounded-lg border border-line bg-surface px-2.5 py-1 text-ink-2 shadow-sm">
+                    {t}
+                  </span>
+                ))}
+              </div>
+            </BentoCard>
+            <BentoCard tint="bg-canvas" title="Drop-in gateway" body="Express, Fastify and Next.js middleware. The policy hash is checked against the chain at boot.">
+              <pre className="overflow-x-auto rounded-xl border border-line bg-surface p-3 font-mono text-[12px] leading-relaxed text-ink-2 shadow-sm">
+                <span className="text-brand">const</span> guard = <span className="text-brand">await</span> createPentosGuard(&#123; policy, chain &#125;);
+                {'\n'}app.use(pentosExpress(guard));
+              </pre>
+            </BentoCard>
+          </div>
+        </div>
+      </section>
+
+      {/* ---------------- recorded runs ---------------- */}
+      <section id="results" className="border-y border-line bg-canvas">
+        <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-24 sm:px-6 lg:grid-cols-2">
+          <div>
+            <Eyebrow>Recorded runs</Eyebrow>
+            <h2 className="mt-5 text-3xl font-semibold tracking-tight text-ink sm:text-5xl sm:leading-[1.08]">
+              Three runs.
+              <br />
+              Identical results.
+            </h2>
+            <p className="mt-4 max-w-md text-muted">
+              The full demo ran three times in a row on a local ME Hub devnet, each with fresh humans and its own service. Every
+              assertion passed and the outcomes matched exactly.
+            </p>
+            <ul className="mt-6 space-y-2 text-sm text-ink-2">
+              <Check>Every transaction hash is in the README run records</Check>
+              <Check>Same-day reruns repeat: quotas reset, caps follow today&apos;s spend</Check>
+              <Check>The MCP agent is refused at the human&apos;s limit too</Check>
+            </ul>
+            <a href={`${REPO}#run-records`} className="mt-8 inline-block rounded-xl bg-brand px-5 py-3 text-[15px] font-medium text-white hover:bg-brand-600">
+              See the run records
+            </a>
+          </div>
+          <div className="rounded-3xl bg-gradient-to-br from-violet-500 via-fuchsia-400 to-amber-300 p-6 sm:p-10">
+            <div className="rounded-2xl bg-surface p-5 shadow-xl">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-xs text-ink">run 1 · run 2 · run 3</span>
+                <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-200">IDENTICAL</span>
+              </div>
+              <table className="mt-4 w-full text-sm">
+                <tbody>
+                  {[
+                    ['Mode A · 50 API keys', '20 / 20 sold', 'text-rose-600'],
+                    ['Mode B · same human', '2 ok · 48 refused', 'text-emerald-700'],
+                    ['Teammate (2nd human)', 'ok · ok', 'text-emerald-700'],
+                    ['50 pays · 0.1 MEC cap', '10 land · 40 revert', 'text-emerald-700'],
+                    ['Scrape ×3', 'rep 500 → 400', 'text-amber-700'],
+                    ['Kill switch', '50/50 in 0.52–0.78 s', 'text-brand'],
+                  ].map(([k, v, c]) => (
+                    <tr key={k} className="border-t border-line first:border-0">
+                      <td className="py-2.5 text-ink-2">{k}</td>
+                      <td className={`py-2.5 text-right font-mono text-[13px] ${c}`}>{v}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ---------------- faq ---------------- */}
+      <section className="bg-surface">
+        <div className="mx-auto max-w-3xl px-4 py-24 sm:px-6">
+          <div className="text-center">
+            <Eyebrow>FAQ</Eyebrow>
+            <h2 className="mt-5 text-3xl font-semibold tracking-tight text-ink sm:text-4xl">Questions, answered</h2>
+          </div>
+          <div className="mt-10 divide-y divide-line border-y border-line">
+            {faqs.map((f, i) => (
+              <details key={f.q} className="group py-5" open={i === 0}>
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 font-medium text-ink">
+                  {f.q}
+                  <span className="text-xl text-faint transition-transform group-open:rotate-45">+</span>
+                </summary>
+                <p className="mt-3 text-sm leading-relaxed text-muted">{f.a}</p>
+              </details>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ---------------- cta ---------------- */}
+      <section className="bg-surface px-4 pb-24 sm:px-6">
+        <div className="bg-grid-night relative mx-auto max-w-6xl overflow-hidden rounded-3xl bg-night px-6 py-20 text-center text-white">
+          <div className="absolute -bottom-40 left-1/2 h-80 w-[44rem] -translate-x-1/2 rounded-full border border-white/10" aria-hidden />
+          <h2 className="relative text-3xl font-semibold tracking-tight sm:text-5xl">Give every agent an owner.</h2>
+          <p className="relative mx-auto mt-4 max-w-lg text-white/60">Bind your ME ID, register your agents, and keep one hand on the switch.</p>
+          <div className="relative mt-8 flex flex-wrap justify-center gap-3">
+            <Link href="/console" className="rounded-xl bg-brand px-5 py-3 text-[15px] font-medium text-white hover:bg-brand-600">
+              Open the console
+            </Link>
+            <a href={REPO} className="rounded-xl bg-white/10 px-5 py-3 text-[15px] font-medium text-white hover:bg-white/15">
+              Read the source
+            </a>
+          </div>
+        </div>
+      </section>
+
+      {/* ---------------- footer ---------------- */}
+      <footer className="bg-[#1c1f2b] text-white">
+        <div className="mx-auto max-w-6xl px-4 pt-16 sm:px-6">
+          <div className="grid gap-8 text-sm sm:grid-cols-4">
+            {[
+              { h: 'Product', l: [['Overview', '/'], ['Console', '/console'], ['TicketDrop', '/ticketdrop'], ['Live', '/live']] },
+              { h: 'Developers', l: [['GitHub', REPO], ['Runbook', `${REPO}/blob/main/docs/RUNBOOK.md`], ['Error codes', `${REPO}/blob/main/docs/ERRORS.md`]] },
+              { h: 'Protocol', l: [['Gateway', `${REPO}/tree/main/packages/gateway`], ['Agent SDK', `${REPO}/tree/main/packages/agent`], ['MCP server', `${REPO}/tree/main/packages/mcp`]] },
+              { h: 'Hackathon', l: [['MetaEarth HARBOR 2026', REPO], ['Submission', `${REPO}/blob/main/docs/SUBMISSION.md`]] },
+            ].map((col) => (
+              <div key={col.h}>
+                <div className="font-medium text-[#a597ff]">{col.h}</div>
+                <ul className="mt-3 space-y-2 text-white/70">
+                  {col.l.map(([t, h = '']) => (
+                    <li key={t}>
+                      {h.startsWith('/') ? (
+                        <Link href={h} className="hover:text-white">
+                          {t}
+                        </Link>
+                      ) : (
+                        <a href={h} className="hover:text-white">
+                          {t}
+                        </a>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+          <div className="mt-16 flex items-center justify-center gap-4 sm:gap-6" aria-hidden>
+            <PentosMark className="h-20 w-20 text-white sm:h-36 sm:w-36" />
+            <span className="text-7xl font-semibold tracking-[-0.05em] sm:text-[160px] sm:leading-none">Pentos</span>
+          </div>
+          <div className="mt-10 flex flex-wrap justify-between gap-2 pb-8 text-xs text-white/50">
+            <span>MIT licensed · built for MetaEarth HARBOR 2026</span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+              Devnet verified · testnet pending
+            </span>
+          </div>
+        </div>
+        <div aria-hidden>
+          <div className="h-3 bg-emerald-500" />
+          <div className="h-3 bg-brand" />
+          <div className="h-3 bg-amber-400" />
+        </div>
+      </footer>
     </div>
   );
 }
