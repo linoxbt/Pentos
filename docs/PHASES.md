@@ -62,10 +62,10 @@ Spec 6.3.1-6.3.2, 14 (M2-M5 UI)
 - [x] Keplr suggest chain, injected-provider detection, checked address shown
 - [x] Screens: Bind, Agents (client keygen, batch 50, key shown once), Allowance, Usage (proofs), Kill switch
 
-## Phase 7: Demo, end to end, submission docs  `[~]`
+## Phase 7: Demo, end to end, submission docs  `[x]`
 Spec 15, 21, 24, 25 (M6, M7)
-- [ ] TicketDrop: Mode A (per API key) and Mode B (Pentos), admin reset (tickets and quota keys)
-- [ ] `swarm.ts`: --mode A|B, --pay, --scrape; repeatable same-day runs
-- [ ] `/live` split screen: sales counter, 50-cell grid, tx feed, kill-switch timer
-- [ ] `pnpm e2e` on the devnet three times in a row with identical results
-- [ ] README run records, submission description, testnet runbook
+- [x] TicketDrop: Mode A (per API key) and Mode B (Pentos), admin reset (tickets and quota keys)
+- [x] `swarm.ts`: --mode A|B, --pay, --scrape; repeatable same-day runs
+- [x] `/live` split screen: sales counter, 50-cell grid, tx feed, kill-switch timer
+- [x] `pnpm e2e` on the devnet three times in a row with identical results
+- [x] README run records, submission description, testnet runbook

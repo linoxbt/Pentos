@@ -1,0 +1,301 @@
+/**
+ * End to end on the local devnet (spec 21): the full demo script, three times in a
+ * row, with assertions, and run records written to deployments/devnet-runs.json.
+ *
+ *   pnpm --filter @pentos/demo e2e            # 3 runs
+ *   E2E_RUNS=1 pnpm --filter @pentos/demo e2e
+ *
+ * Each run registers its own service (and verifies it), uses a fresh human with 50
+ * agents and a fresh teammate, so the runs are independent and must match exactly:
+ *   Mode A sells 20 of 20 to 50 API keys; Mode B sells 2 and refuses 48 with
+ *   human_quota_exhausted; the teammate still gets 2; an MCP agent is refused at the
+ *   human's limit; 10 of 50 pays land under a 0.1 MEC cap (40 HumanCapExceeded);
+ *   scraping x3 files a counted Report (500 -> 400); the epoch receipt includes the
+ *   human and the proof verifies on-chain; RevokeAll refuses all 50 agents in < 5 s.
+ */
+import { config as loadEnv } from 'dotenv';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { createPentosMcpServer } from '@pentos/mcp';
+import type { Policy } from '@pentos/shared';
+import { registerService } from '../../../scripts/register-service';
+import {
+  Demo,
+  actKill,
+  actModeA,
+  actModeB,
+  actPay,
+  actReceipt,
+  actScrape,
+  agentsFor,
+  ensureBound,
+  freshHuman,
+  humanFrom,
+  registerAgents,
+  type Env,
+} from './swarm-lib';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '../../..');
+const demoDir = resolve(here, '..');
+loadEnv({ path: resolve(root, '.env.devnet'), quiet: true });
+const env = process.env as unknown as Env & Record<string, string>;
+const RUNS = Number(process.env.E2E_RUNS ?? 3);
+const SHOTS = resolve(demoDir, '.runs');
+const RELAYER_PORT = 8796;
+const procs: ChildProcess[] = [];
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const say = (...a: unknown[]) => console.log('[e2e]', ...a);
+
+function run(cmd: string, args: string[], extra: Record<string, string>, cwd: string, name: string): ChildProcess {
+  const p = spawn(cmd, args, { cwd, env: { ...process.env, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let tail = '';
+  const keep = (d: Buffer) => (tail = (tail + d.toString()).slice(-6000));
+  p.stdout!.on('data', keep);
+  p.stderr!.on('data', keep);
+  p.on('exit', (code, sig) => {
+    if (code && sig !== 'SIGTERM') console.error(`[${name}] exited ${code}\n${tail}`);
+  });
+  (p as ChildProcess & { tail: () => string }).tail = () => tail;
+  procs.push(p);
+  return p;
+}
+
+async function waitFor(url: string, ok: (r: Response) => boolean, ms = 90_000) {
+  const t0 = Date.now();
+  let last = '';
+  while (Date.now() - t0 < ms) {
+    try {
+      const r = await fetch(url);
+      if (ok(r)) return;
+      last = `HTTP ${r.status} ${(await r.text()).slice(0, 200)}`;
+    } catch (e) {
+      last = (e as Error).message;
+    }
+    await sleep(300);
+  }
+  throw new Error(`timeout waiting for ${url}: ${last}`);
+}
+
+function expect(cond: unknown, what: string, got?: unknown): void {
+  if (!cond) throw new Error(`assertion failed: ${what}${got === undefined ? '' : ` (got ${JSON.stringify(got)})`}`);
+}
+
+interface RunRecord {
+  run: number;
+  service_id: string;
+  human: string;
+  outcome: Record<string, unknown>;
+  timings_ms: Record<string, number | null>;
+  txs: Record<string, string | undefined>;
+}
+
+async function mcpRefusal(agentKey: string, base: string) {
+  const { PentosAgent } = await import('@pentos/agent');
+  const agent = PentosAgent.fromKey(agentKey, { rpc: env.PENTOS_RPC, contract: env.PENTOS_CONTRACT, chainId: env.PENTOS_CHAIN_ID });
+  const server = createPentosMcpServer({ agent, allowedHosts: [new URL(base).host] });
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  await server.connect(st);
+  const client = new Client({ name: 'e2e-claude-stand-in', version: '0' });
+  await client.connect(ct);
+  const who = (await client.callTool({ name: 'pentos_whoami', arguments: {} })) as { structuredContent?: { valid?: boolean } };
+  const r = (await client.callTool({ name: 'pentos_fetch', arguments: { url: `${base}/tickets`, method: 'POST', body: '{}' } })) as {
+    structuredContent?: { status?: number; pentos_error?: { code?: string } };
+  };
+  await client.close();
+  return { valid: who.structuredContent?.valid, status: r.structuredContent?.status, code: r.structuredContent?.pentos_error?.code };
+}
+
+async function oneRun(i: number, deployer: Awaited<ReturnType<typeof humanFrom>>, policy: Policy, page: any): Promise<RunRecord> {
+  const serviceId = `ticketdrop-e2e-${Date.now().toString(36)}-${i}`;
+  const port = 3200 + i;
+  const base = `http://127.0.0.1:${port}`;
+  const token = randomBytes(16).toString('hex');
+  const reg = await registerService({
+    rpc: env.PENTOS_RPC,
+    contract: env.PENTOS_CONTRACT,
+    prefix: env.PENTOS_PREFIX,
+    gasPrice: env.PENTOS_GAS_PRICE,
+    operatorMnemonic: env.OPERATOR_MNEMONIC!,
+    adminMnemonic: env.DEPLOYER_MNEMONIC,
+    policy: { ...policy, service_id: serviceId },
+    url: base,
+    verify: true,
+  });
+  say(`run ${i}: service ${serviceId} registered and verified`);
+
+  const server = run(
+    'pnpm',
+    ['exec', 'next', 'start', '-p', String(port), '-H', '127.0.0.1'],
+    {
+      DEMO_SERVICE_ID: serviceId,
+      DEMO_ADMIN_TOKEN: token,
+      DEMO_AUTO_RECEIPTS: '0',
+      PENTOS_EPOCH_SECS: '600',
+      PENTOS_EXPLORER_TX_URL: env.PENTOS_EXPLORER_TX_URL ?? '',
+      NEXT_TELEMETRY_DISABLED: '1',
+    },
+    demoDir,
+    `demo-${i}`,
+  );
+  try {
+    // discovery answers 200 only once the boot check against the chain has passed
+    await waitFor(`${base}/.well-known/pentos.json`, (r) => r.status === 200);
+    await sleep(1500); // websocket subscription
+    const demo = new Demo(base, token);
+    await page?.goto(`${base}/live`);
+    const shot = async (n: string) => {
+      if (page && i === 1) {
+        await sleep(700);
+        await page.screenshot({ path: `${SHOTS}/run${i}-${n}.png` });
+      }
+    };
+
+    const human = await freshHuman(env, deployer);
+    const bind = await ensureBound(env, human);
+    const agents = await registerAgents(env, human, 50, { scopes: ['tickets:buy', 'pay'], capUmec: '50000', label: `run${i}` });
+    const mate = await freshHuman(env, deployer, '1000000');
+    await ensureBound(env, mate);
+    const mateKeys = await registerAgents(env, mate, 1, { scopes: ['tickets:buy'], capUmec: '0', label: 'mate' });
+    const swarm = agentsFor({ ...env, PENTOS_RELAYER_URL: `http://127.0.0.1:${RELAYER_PORT}` }, agents.keys);
+    const teammate = agentsFor(env, mateKeys.keys)[0];
+    void demo.event('bind', 'BindPrincipal', bind.txHash);
+    void demo.event('register', 'RegisterAgents x50 (one tx)', agents.txHash);
+
+    const a = await actModeA(demo, 50);
+    expect(a.sold === 20, 'Mode A sells all 20', a);
+    expect(a.results.ok === 20 && a.results.sold_out === 80, 'Mode A: 20 ok, 80 sold_out', a.results);
+    await shot('1-mode-a');
+
+    // usage from Mode B to the receipt must fall in one 600 s epoch: start early in an epoch
+    const into = (Date.now() / 1000) % 600;
+    if (into > 600 - 120) {
+      say(`run ${i}: waiting ${Math.ceil(600 - into)} s for a fresh epoch`);
+      await sleep((600 - into + 2) * 1000);
+    }
+    const b = await actModeB(demo, swarm, teammate);
+    expect(b.results.ok === 2 && b.results.human_quota_exhausted === 48, 'Mode B: 2 ok, 48 human_quota_exhausted', b.results);
+    expect(b.teammate[0] === 'ok' && b.teammate[1] === 'ok' && /quota_exhausted/.test(b.teammate[2] ?? ''), "teammate's own 2, then refused", b.teammate);
+    expect(b.sold === 4, 'Mode B sold 4 (2 + teammate 2)', b.sold);
+    await shot('2-mode-b');
+
+    const mcp = await mcpRefusal(agents.keys[0]!.private_key, base);
+    expect(mcp.valid === true && mcp.status === 429 && mcp.code === 'human_quota_exhausted', 'MCP agent refused at the human limit', mcp);
+
+    const pay = await actPay({ ...env, PENTOS_RELAYER_URL: `http://127.0.0.1:${RELAYER_PORT}` }, demo, human, swarm, {
+      amount: '10000',
+      capUmec: '100000',
+      to: env.MERCHANT_ADDRESS!,
+    });
+    expect(pay.results.ok === 10 && pay.results.HumanCapExceeded === 40, 'pay: 10 ok, 40 HumanCapExceeded', pay.results);
+    expect(pay.spentThisRun === '100000', 'exactly 0.1 MEC spent', pay.spentThisRun);
+    await shot('3-pay');
+
+    const scrape = await actScrape(env, demo, human, swarm[49]!);
+    expect(scrape.results.scope_denied === 3, '3 x scope_denied', scrape.results);
+    expect(scrape.reportTx && scrape.counted && scrape.scoreBefore === 500 && scrape.scoreAfter === 400, 'report counted: 500 -> 400', scrape);
+
+    const receipt = await actReceipt(env, demo, human, serviceId);
+    expect(receipt.verified && receipt.units === 2 && receipt.humans === 2 && receipt.totalUnits === 4, 'receipt: 2 humans, 4 units, proof verifies', receipt);
+
+    const kill = await actKill(env, demo, human, swarm);
+    expect(kill.refused === 50 && kill.allMs !== null && kill.allMs < 5000, 'RevokeAll refuses all 50 in < 5 s', kill);
+    await shot('4-kill');
+
+    const fmt = (t: Record<string, number>) => Object.fromEntries(Object.entries(t).sort());
+    return {
+      run: i,
+      service_id: serviceId,
+      human: human.address,
+      outcome: {
+        modeA: { sold: a.sold, results: fmt(a.results) },
+        modeB: { sold: b.sold, results: fmt(b.results), teammate: b.teammate },
+        mcp,
+        pay: { results: fmt(pay.results), spent_umec: pay.spentThisRun },
+        report: { counted: scrape.counted, reputation: `${scrape.scoreBefore} -> ${scrape.scoreAfter}` },
+        receipt: { humans: receipt.humans, total_units: receipt.totalUnits, my_units: receipt.units, proof_verified: receipt.verified },
+        kill: { refused: `${kill.refused}/${kill.agents}`, under_5s: (kill.allMs ?? 1e9) < 5000 },
+      },
+      timings_ms: { modeA: a.ms, modeB: b.ms, pay: pay.ms, kill_first: kill.firstMs, kill_all: kill.allMs, kill_all_gateway: kill.gatewayAllMs },
+      txs: {
+        register_service: reg.txHash,
+        verify_service: reg.verifyTxHash,
+        bind: bind.txHash,
+        register_agents: agents.txHash,
+        pay: pay.txs[0],
+        report: scrape.reportTx,
+        receipt: receipt.txHash,
+        revoke_all: kill.txHash,
+      },
+    };
+  } catch (e) {
+    console.error(`[demo-${i}] last output:\n${(server as ChildProcess & { tail: () => string }).tail()}`);
+    throw e;
+  } finally {
+    server.kill('SIGTERM');
+  }
+}
+
+async function main() {
+  mkdirSync(SHOTS, { recursive: true });
+  const policy = JSON.parse(readFileSync(resolve(demoDir, 'policy.json'), 'utf8')) as Policy;
+  const deployer = await humanFrom(env, env.DEPLOYER_MNEMONIC!);
+
+  run('pnpm', ['exec', 'tsx', 'src/index.ts'], { PORT: String(RELAYER_PORT), HOST: '127.0.0.1', LOG_LEVEL: 'warn' }, resolve(root, 'services/relayer'), 'relayer');
+  if (!process.env.E2E_SKIP_BUILD || !existsSync(resolve(demoDir, '.next/BUILD_ID'))) {
+    say('next build');
+    await new Promise<void>((ok, fail) => {
+      const b = spawn('pnpm', ['exec', 'next', 'build'], { cwd: demoDir, env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1' }, stdio: 'ignore' });
+      b.on('exit', (c) => (c === 0 ? ok() : fail(new Error(`next build exited ${c}`))));
+    });
+  }
+  await waitFor(`http://127.0.0.1:${RELAYER_PORT}/healthz`, (r) => r.ok);
+
+  let browser: any;
+  let page: any;
+  try {
+    const { chromium } = createRequire(import.meta.url)('playwright');
+    browser = await chromium.launch();
+    page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+  } catch {
+    say('playwright not available: no /live screenshots');
+  }
+
+  const records: RunRecord[] = [];
+  for (let i = 1; i <= RUNS; i++) {
+    const t0 = Date.now();
+    const r = await oneRun(i, deployer, policy, page);
+    records.push(r);
+    say(`run ${i} OK in ${((Date.now() - t0) / 1000).toFixed(1)} s`, JSON.stringify(r.timings_ms));
+  }
+  await browser?.close();
+
+  const first = JSON.stringify(records[0]!.outcome);
+  for (const r of records) expect(JSON.stringify(r.outcome) === first, `run ${r.run} outcome identical to run 1`, r.outcome);
+
+  const file = resolve(root, 'deployments/devnet-runs.json');
+  writeFileSync(
+    file,
+    JSON.stringify({ chain_id: env.PENTOS_CHAIN_ID, contract: env.PENTOS_CONTRACT, ran_at: new Date().toISOString(), runs: records }, null, 2) + '\n',
+  );
+  say(`${RUNS} runs, identical outcomes. Records in ${file}`);
+  console.log(JSON.stringify(records[0]!.outcome, null, 2));
+}
+
+main().then(
+  () => {
+    for (const p of procs) p.kill('SIGTERM');
+    process.exit(0);
+  },
+  (e) => {
+    console.error('[e2e] FAILED:', e);
+    for (const p of procs) p.kill('SIGTERM');
+    process.exit(1);
+  },
+);

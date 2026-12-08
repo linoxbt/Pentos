@@ -1,8 +1,43 @@
 {
   "name": "@pentos/demo",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
-  "description": "M3-M6: TicketDrop, swarm runner, /live view (spec 15). Not started.",
+  "description": "M3-M6: TicketDrop (Mode A per API key, Mode B Pentos), swarm runner, /live (spec 15)",
   "license": "MIT",
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "build": "next build",
+    "start": "next start -p 3000",
+    "swarm": "tsx scripts/swarm.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts/tsconfig.json",
+    "e2e": "tsx scripts/e2e.ts"
+  },
+  "dependencies": {
+    "@cosmjs/cosmwasm-stargate": "^0.38.1",
+    "@cosmjs/proto-signing": "^0.38.1",
+    "@cosmjs/stargate": "^0.38.1",
+    "@pentos/agent": "workspace:*",
+    "@pentos/gateway": "workspace:*",
+    "@pentos/shared": "workspace:*",
+    "next": "16.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@cosmjs/encoding": "^0.38.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@pentos/mcp": "workspace:*",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "cosmjs-types": "^0.11.0",
+    "dotenv": "^18.0.10",
+    "tailwindcss": "4.3.5",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  }
 }

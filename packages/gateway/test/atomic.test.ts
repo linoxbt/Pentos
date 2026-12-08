@@ -143,4 +143,34 @@ describe.skipIf(!hasRedis)('atomic quota on real Redis', () => {
     expect(await up.claimNonce('pentos:n:test:x', 120)).toBe(true);
     expect(await up.claimNonce('pentos:n:test:x', 120)).toBe(false);
   });
+
+  it('deletePrefix removes only keys under the prefix (memory and redis), and resetQuotas reopens the quota', async () => {
+    const { MemoryStore } = await import('../src/index');
+    for (const s of [new MemoryStore(), store] as PentosStore[]) {
+      const tag = Math.random().toString(36).slice(2);
+      await s.consume({ humanKey: `pentos:qh:svc-${tag}:a`, agentKey: `pentos:qa:svc-${tag}:x`, cost: 1, humanLimit: 5, agentLimit: 0, ttlSecs: 60 });
+      await s.consume({ humanKey: `pentos:qh:svc-${tag}:b`, agentKey: `pentos:qa:svc-${tag}:y`, cost: 1, humanLimit: 5, agentLimit: 0, ttlSecs: 60 });
+      await s.consume({ humanKey: `pentos:qh:other-${tag}:a`, agentKey: `pentos:qa:other-${tag}:x`, cost: 1, humanLimit: 5, agentLimit: 0, ttlSecs: 60 });
+      await s.put(`pentos:l:svc-${tag}:1`, '[]', 60);
+      // glob metacharacters in a prefix are literal
+      expect(await s.deletePrefix(`pentos:qh:svc-*`)).toBe(0);
+      expect(await s.deletePrefix(`pentos:qh:svc-${tag}:`)).toBe(2);
+      expect((await s.peek(`pentos:qh:svc-${tag}:a`, `pentos:qa:svc-${tag}:x`)).human).toBe(0);
+      expect((await s.peek(`pentos:qh:other-${tag}:a`, `pentos:qa:other-${tag}:x`)).human).toBe(1);
+      expect(await s.get(`pentos:l:svc-${tag}:1`)).toBe('[]');
+    }
+    const chain = new FakeChain();
+    const guard = pentosGuard({ policy: { ...POLICY, min_reputation: 0 }, redis: store, registry: new RegistryCache(chain), unsafeSkipBootCheck: true });
+    const { withPentos } = await import('../src/adapters/next');
+    const h = withPentos(async () => new Response('ok', { status: 201 }), guard);
+    const f = (async (input: URL | string, init?: RequestInit) => h(new Request(input, init), undefined)) as typeof fetch;
+    const { privateKeyHex, pubkeyHex } = PentosAgent.generate();
+    chain.agents.set(pubkeyHex, view(pubkeyHex));
+    const a = PentosAgent.fromKey(privateKeyHex, { fetch: f });
+    const buy = () => a.fetch('https://svc.test/tickets', { method: 'POST', body: '{}' }).then((r) => r.status, (e: { code: string }) => e.code);
+    expect([await buy(), await buy(), await buy()]).toEqual([201, 201, 'human_quota_exhausted']);
+    expect(await guard.resetQuotas()).toBeGreaterThanOrEqual(1);
+    expect(await buy()).toBe(201);
+  });
+
 });

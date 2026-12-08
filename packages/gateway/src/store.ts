@@ -56,8 +56,13 @@ export interface PentosStore {
   /** SET key value EX ttl */
   put(key: string, value: string, ttlSecs: number): Promise<void>;
   get(key: string): Promise<string | null>;
+  /** Delete every key starting with prefix (SCAN + DEL). For demo resets and tests, not the hot path. */
+  deletePrefix(prefix: string): Promise<number>;
   close?(): Promise<void>;
 }
+
+/** Escape glob metacharacters so a prefix matches literally in SCAN MATCH. */
+const globEscape = (s: string) => s.replace(/[*?[\]\\]/g, '\\$&');
 
 function parseQuotaReply(reply: unknown): QuotaResult {
   const r = reply as [number | string, string, number | string, number | string];
@@ -82,6 +87,8 @@ interface IoRedisLike {
   hgetall(key: string): Promise<Record<string, string>>;
   setex(key: string, secs: number, value: string): Promise<unknown>;
   get(key: string): Promise<string | null>;
+  scan(cursor: string, match: 'MATCH', pattern: string, count: 'COUNT', n: number): Promise<[string, string[]]>;
+  del(...keys: string[]): Promise<number>;
   quit(): Promise<unknown>;
 }
 
@@ -136,6 +143,17 @@ export class IoRedisStore implements PentosStore {
     return this.redis.get(key);
   }
 
+  async deletePrefix(prefix: string): Promise<number> {
+    let cursor = '0';
+    let n = 0;
+    do {
+      const [next, keys] = await this.redis.scan(cursor, 'MATCH', `${globEscape(prefix)}*`, 'COUNT', 500);
+      if (keys.length) n += await this.redis.del(...keys);
+      cursor = next;
+    } while (cursor !== '0');
+    return n;
+  }
+
   async close() {
     await this.redis.quit();
   }
@@ -154,6 +172,8 @@ interface UpstashLike {
   hgetall(key: string): Promise<Record<string, unknown> | null>;
   set(key: string, value: string, opts: { ex: number }): Promise<unknown>;
   get(key: string): Promise<unknown>;
+  scan(cursor: string | number, opts: { match: string; count: number }): Promise<[string | number, string[]]>;
+  del(...keys: string[]): Promise<number>;
 }
 
 /** Upstash Redis over REST (spec 11.4: EVALSHA with EVAL fallback, via createScript). */
@@ -204,6 +224,18 @@ export class UpstashStore implements PentosStore {
     const v = await this.redis.get(key);
     return v == null ? null : String(v);
   }
+
+  async deletePrefix(prefix: string): Promise<number> {
+    let cursor: string | number = 0;
+    let n = 0;
+    do {
+      const [next, keys]: [string | number, string[]] = await this.redis.scan(cursor, { match: `${globEscape(prefix)}*`, count: 500 });
+      if (keys.length) n += await this.redis.del(...keys);
+      cursor = next;
+    } while (String(cursor) !== '0');
+    return n;
+  }
+
 }
 
 // ---------------------------------------------------------------- memory
@@ -274,6 +306,19 @@ export class MemoryStore implements PentosStore {
     if (!e || e.exp <= this.now()) return null;
     return e.v;
   }
+  async deletePrefix(prefix: string): Promise<number> {
+    let n = 0;
+    for (const m of [this.kv, this.hashes, this.strings] as Array<Map<string, unknown>>) {
+      for (const key of [...m.keys()]) {
+        if (key.startsWith(prefix)) {
+          m.delete(key);
+          n++;
+        }
+      }
+    }
+    return n;
+  }
+
 }
 
 export type StoreConfig =

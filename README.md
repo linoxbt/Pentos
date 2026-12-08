@@ -13,10 +13,10 @@ Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), on ME 
 | M0 Setup: monorepo, toolchain, hello contract | Done on the local devnet (wasmvm 1.4). ME testnet pending RPC endpoint + funded deployer |
 | M1 Contract core | Done: T1 to T12 + extras pass; deployed and smoke-tested on the local devnet |
 | M2 Attestor + console Bind/Agents | Attestor done (unit + devnet e2e bind). Console Bind/Agents done (devnet smoke in Chromium) |
-| M3 Gateway, SDK, TicketDrop A/B, swarm | Gateway + agent SDK done (unit, real-Redis atomicity, adapters, devnet e2e). TicketDrop/swarm in Phase 7 |
+| M3 Gateway, SDK, TicketDrop A/B, swarm | Done: gateway + agent SDK (unit, real-Redis atomicity, adapters), TicketDrop Mode A sweeps 20, Mode B sells exactly 2 and refuses 48 with `human_quota_exhausted` (devnet e2e x3) |
 | M4 Vault/PaySigned in relayer + Allowance | Relayer + SDK `pay()` done (unit + devnet: 50 concurrent pays, exactly 10 land). Allowance screen done |
 | M5 Receipts, reports, kill switch, MCP | Kill switch (websocket, ~0.1-0.5 s from broadcast on the devnet), receipts + proofs, reports, MCP server (stdio + Streamable HTTP), console Usage (in-browser proof check) and Kill screens done |
-| M6 /live + README run records | Not started |
+| M6 /live + README run records | `/live` done; devnet run records below. Testnet records and the video wait on ME Hub endpoints ([docs/RUNBOOK.md](docs/RUNBOOK.md)) |
 
 ## Repository layout
 
@@ -30,10 +30,10 @@ packages/mcp/         @pentos/mcp server (stdio + Streamable HTTP)
 services/attestor/    ME ID attestor (Fastify)
 services/relayer/     PaySigned relayer (Fastify): simulate, ordered broadcast, parsed contract errors
 apps/console/         Next.js console: Bind, Agents, Allowance, Usage, Kill switch
-apps/demo/            TicketDrop + swarm + /live   (placeholder)
-scripts/              keygen.ts, deploy.ts
-deployments/          testnet.json run records (written by deploy.ts)
-docs/                 Build spec
+apps/demo/            TicketDrop (Mode A / Mode B), swarm runner, /live split screen, devnet e2e
+scripts/              keygen.ts, deploy.ts, register-service.ts, devnet.sh
+deployments/          devnet.json / testnet.json (deploy.ts), devnet-runs.json (demo e2e)
+docs/                 Build spec, PHASES, DEVNET, RUNBOOK, SUBMISSION, ERRORS
 ```
 
 ## Prerequisites
@@ -211,6 +211,68 @@ PENTOS_MCP_TOKEN=... pnpm --filter @pentos/mcp start:http
 ```
 
 The key is read from `PENTOS_AGENT_KEY` and is never returned by a tool or written to a log; stdio logs go to stderr.
+
+## Demo: TicketDrop, swarm and /live
+
+`apps/demo` is the demo service from spec 15: a Next.js app selling 20 tickets to "HARBOR Demo Night".
+
+| Route | |
+|---|---|
+| `GET /events` | the event and tickets left |
+| `POST /tickets` | Mode A: `X-Api-Key`, 2 per key. Mode B: Pentos (`tickets:buy`, cost 1; 2 per human per day, 2 per agent) |
+| `GET /attendees` | Pentos only, scope `attendees:read` (the scrape scene's out-of-scope target) |
+| `POST /admin/reset {mode}` | `Authorization: Bearer $DEMO_ADMIN_TOKEN`: clears tickets, per-key counters and this service's quota keys |
+| `/live` | split screen for the big screen: sales counter, 50-cell agent grid (green / red with the refusal reason), on-chain tx feed with explorer links, kill-switch timer |
+
+```bash
+pnpm --filter @pentos/demo dev                     # http://localhost:3000/live (needs a registered service: pnpm devnet:service)
+cd apps/demo
+pnpm swarm --agents 50 --mode A                    # 50 API keys sweep all 20 tickets
+pnpm swarm --agents 50 --mode B                    # 2 sold, 48 x human_quota_exhausted; the teammate still buys 2
+pnpm swarm --agents 50 --pay 10000                 # 50 concurrent pays vs a 0.1 MEC cap: 10 land
+pnpm swarm --scrape                                # 3 x scope_denied -> Report -> reputation -100
+pnpm swarm --kill                                  # RevokeAll while all 50 probe: time until every one is refused
+pnpm e2e                                           # all of it, three times, with assertions (below)
+```
+
+Agents are kept in `apps/demo/agents.json` (mode 0600, gitignored) and reused while valid. Same-day reruns give the same numbers: the reset clears the quota keys, the pay scene sets the cap to today's spend + 0.1 MEC, and reports count once per service, human and day.
+
+`pnpm --filter @pentos/demo e2e` builds the demo, starts the relayer, and runs the whole demo script three times on the devnet. Each run registers and verifies its own service and binds fresh humans, so runs don't depend on each other. It asserts every number, checks that the three outcomes are identical, takes `/live` screenshots (`apps/demo/.runs`), and writes `deployments/devnet-runs.json`. The MCP scene uses `@pentos/mcp` over an in-memory transport with one of the human's agents.
+
+## Run records
+
+Local devnet `pentos-devnet-1`, 2026-12-08 00:02 UTC. Contract `me1nc5tatafv6eyq7llkr2gv50ff9e22mnf70qgjlv737ktmt4eswrq56km49` (code ID 2; store `54661FFE64436C3B172D375E06DE08C0DD127AF81E9626D3D698C6478CA12843`, instantiate `A467F4CC87E2C6C7BBB76F746FCCD101DBBE26CD87981AAC6B5C2DAFE0668476`). Testnet records go here once ME Hub is reachable ([docs/RUNBOOK.md](docs/RUNBOOK.md) step 9).
+
+Outcome, identical in all three runs:
+
+| Scene | Result |
+|---|---|
+| Mode A (50 API keys x 2 tries) | 20 sold: 20 ok, 80 `sold_out` |
+| Mode B (same human's 50 agents) | 2 ok, 48 `human_quota_exhausted`; teammate: ok, ok, human_quota_exhausted; 4 sold in total |
+| MCP agent of the same human | 429 `human_quota_exhausted` |
+| 50 concurrent pays of 0.01 MEC, cap 0.1 MEC | 10 ok, 40 `HumanCapExceeded`; spent 100000 umec |
+| Scrape (3 x out of scope) | report counted, reputation 500 -> 400 |
+| Receipt | 2 humans, 4 units; my proof (2 units) verifies against the on-chain root |
+| Kill switch | 50/50 refused at the gateway |
+
+| Tx | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| BindPrincipal | `A3DC841D1D741589D34A238EF7FFA8753DE62BEC576F54B3D2E00BE82652E3C7` | `B71FB7ED3A68CA4D9ACA5F670E81D88B2BB0BCA1159CE267AA6D5C9C4BB30A8C` | `3E34F2F0E59A8EEC08ED99C16B1C7FBEB0FC9248A7BF3AB1FB286E655637148A` |
+| RegisterAgents x50 | `A93E77F7103E99C56469F4070AEE11A54322B5AAA653059DD6BD2060CEB0B24D` | `6BDD2708B73C3F6DEB097BE8609CDC562943F8F5D2559860B0D92599ECA8A6CA` | `92A1DD7CEF82A5E247C3C1EF7A9E80B983258C97B6D486EBFEBECFEFD5F231F5` |
+| RegisterService | `A24A44A8128904CECE653D04FA53A4371A6368C64477A5342191E96E52FEB042` | `82AE38CF35A57811C65EA90B02DC26476FF1A88893F3715EB86DDAD5E91A0FFC` | `5A0AE16B443BEEFFB30D2C92DF3700C239E1E24597CAF359AEECB3BC3E0D7299` |
+| VerifyService | `9F01C42396FB67C014C2E6106FC8E3B99F9D34F63780793D4A969C33F5295904` | `71948EC556E59D27FB6C673C5D9EAACDD68E12D6E26A72BDD04C70329EDBDC69` | `28C698D3291E3310D035AD195C68E1BFC1E47071C59CB2ED42B34098FD063026` |
+| PaySigned (one of the 10) | `49D46219274952D75EE58871EBB8E41714EFF3A99A20872DDD9437FFA92B0B39` | `E815C586FC4E3EC9CF7D675DF363C5A622CED5F726705EFEA21565DCC1C5F0AE` | `07F1BADF09791AA7551CAB92667B99F758EF9D379EF226AA5A10F87EFE0EBF09` |
+| Report (auto, 3 x scope_denied) | `395BD9DC4305EE99DCC6023780CFD11B92812B2F2EEE87FA0D8E03070FDA9E3C` | `2A951440907569B251513D9F2FB251EED98CBBE4DE58ED312B3FD784E0C43BDE` | `F55F5978B5E9FF02630522955C7162000E37EA84660CC67206D9648CA7DED31E` |
+| SubmitReceipt | `6D91C5971DB2E4B08D4EA5B6E0101D325DF89023344150B490A23D5C833847CA` | `5447BD87F2500BC90206255822221F8ED17CDB6BE776738616A0647E90D33A6D` | `16360A34FB06D3744727A7874A9755807CEA10BB4FC2CC6D764565B7134D861D` |
+| RevokeAll | `82831118F160EAC269183D9FD532CC061EA0BCB99AFD1EC3B6F71BAEDA40F190` | `B380A23ACC1988335AD7A9063D5E97E324A52254DE3275DCA2821078B33F6F98` | `AAF2028F90352F9402998AC3F932990053DA8EE0834C67DF81D0158113499DD1` |
+
+| Timing (ms) | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| Mode A, 100 requests | 308 | 227 | 347 |
+| Mode B, 53 requests | 506 | 483 | 443 |
+| 50 concurrent pays, until all 50 settle | 1338 | 939 | 1520 |
+| RevokeAll broadcast to first refusal | 551 | 323 | 288 |
+| RevokeAll broadcast to all 50 refused | 781 | 571 | 519 |
 
 ## License
 

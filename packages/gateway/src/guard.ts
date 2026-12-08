@@ -120,6 +120,8 @@ export interface GuardOptions {
     cooldownSecs?: number;
     /** also hand the evidence to your own storage */
     onEvidence?: (evidenceHash: string, json: string) => void | Promise<void>;
+    /** called after an automatic report lands on-chain */
+    onReport?: (r: { agent: string; reason: string; txHash: string; id: number; counted: boolean; evidenceHash: string }) => void;
   };
   freshnessSecs?: number;
   replayTtlSecs?: number;
@@ -381,7 +383,7 @@ export class PentosGuard {
         agent,
         reason: 'scope_denied',
         evidence: { rule: `${rule.count} scope_denied in ${rule.windowSecs}s`, times: hits.map((h) => Math.floor(h / 1000)), last: line },
-      }),
+      }).then((r) => this.opts.reports?.onReport?.({ agent, reason: 'scope_denied', ...r })),
     );
   }
 
@@ -407,6 +409,18 @@ export class PentosGuard {
       return u ? { status: 200, body: u } : { status: 503, body: { error: 'store_unavailable' } };
     }
     return null;
+  }
+
+  /**
+   * Clear this service's quota counters (pentos:qh and pentos:qa), so a demo can
+   * run again the same day. Usage hashes and stored leaves are kept: receipts
+   * still match what was served.
+   */
+  async resetQuotas(): Promise<number> {
+    await this.ready();
+    const a = await this.store!.deletePrefix(`pentos:qh:${this.serviceId}:`);
+    const b = await this.store!.deletePrefix(`pentos:qa:${this.serviceId}:`);
+    return a + b;
   }
 
   /**

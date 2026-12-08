@@ -24,12 +24,15 @@
     "devnet": "bash scripts/devnet.sh",
     "devnet:hello": "PENTOS_ENV_FILE=.env.devnet tsx scripts/deploy.ts hello",
     "devnet:deploy": "PENTOS_ENV_FILE=.env.devnet tsx scripts/deploy.ts pentos",
-    "e2e": "pnpm --workspace-concurrency=1 -r --if-present e2e"
+    "e2e": "pnpm --workspace-concurrency=1 -r --if-present e2e",
+    "service:register": "tsx scripts/register-service.ts",
+    "devnet:service": "PENTOS_ENV_FILE=.env.devnet tsx scripts/register-service.ts --verify"
   },
   "devDependencies": {
     "@cosmjs/cosmwasm-stargate": "^0.38.1",
     "@cosmjs/proto-signing": "^0.38.1",
     "@cosmjs/stargate": "^0.38.1",
+    "@pentos/gateway": "workspace:*",
     "@pentos/shared": "workspace:*",
     "@types/node": "^22.10.0",
     "dotenv": "^16.4.7",
