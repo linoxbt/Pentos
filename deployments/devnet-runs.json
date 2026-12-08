@@ -1,0 +1,217 @@
+{
+  "chain_id": "pentos-devnet-1",
+  "contract": "me1nc5tatafv6eyq7llkr2gv50ff9e22mnf70qgjlv737ktmt4eswrq56km49",
+  "ran_at": "2026-12-08T00:02:21.291Z",
+  "runs": [
+    {
+      "run": 1,
+      "service_id": "ticketdrop-e2e-mxdxnig0-1",
+      "human": "me1m5s0kdz4ekg4phay3jdk9wz4x90gp7kkal2g6t",
+      "outcome": {
+        "modeA": {
+          "sold": 20,
+          "results": {
+            "ok": 20,
+            "sold_out": 80
+          }
+        },
+        "modeB": {
+          "sold": 4,
+          "results": {
+            "human_quota_exhausted": 48,
+            "ok": 2
+          },
+          "teammate": [
+            "ok",
+            "ok",
+            "human_quota_exhausted"
+          ]
+        },
+        "mcp": {
+          "valid": true,
+          "status": 429,
+          "code": "human_quota_exhausted"
+        },
+        "pay": {
+          "results": {
+            "HumanCapExceeded": 40,
+            "ok": 10
+          },
+          "spent_umec": "100000"
+        },
+        "report": {
+          "counted": true,
+          "reputation": "500 -> 400"
+        },
+        "receipt": {
+          "humans": 2,
+          "total_units": 4,
+          "my_units": 2,
+          "proof_verified": true
+        },
+        "kill": {
+          "refused": "50/50",
+          "under_5s": true
+        }
+      },
+      "timings_ms": {
+        "modeA": 308,
+        "modeB": 506,
+        "pay": 1338,
+        "kill_first": 551,
+        "kill_all": 781,
+        "kill_all_gateway": 780
+      },
+      "txs": {
+        "register_service": "A24A44A8128904CECE653D04FA53A4371A6368C64477A5342191E96E52FEB042",
+        "verify_service": "9F01C42396FB67C014C2E6106FC8E3B99F9D34F63780793D4A969C33F5295904",
+        "bind": "A3DC841D1D741589D34A238EF7FFA8753DE62BEC576F54B3D2E00BE82652E3C7",
+        "register_agents": "A93E77F7103E99C56469F4070AEE11A54322B5AAA653059DD6BD2060CEB0B24D",
+        "pay": "49D46219274952D75EE58871EBB8E41714EFF3A99A20872DDD9437FFA92B0B39",
+        "report": "395BD9DC4305EE99DCC6023780CFD11B92812B2F2EEE87FA0D8E03070FDA9E3C",
+        "receipt": "6D91C5971DB2E4B08D4EA5B6E0101D325DF89023344150B490A23D5C833847CA",
+        "revoke_all": "82831118F160EAC269183D9FD532CC061EA0BCB99AFD1EC3B6F71BAEDA40F190"
+      }
+    },
+    {
+      "run": 2,
+      "service_id": "ticketdrop-e2e-mxdxohl5-2",
+      "human": "me1ecyw9snvu6vl7lj5jj7h57pnaszs4us49emjdn",
+      "outcome": {
+        "modeA": {
+          "sold": 20,
+          "results": {
+            "ok": 20,
+            "sold_out": 80
+          }
+        },
+        "modeB": {
+          "sold": 4,
+          "results": {
+            "human_quota_exhausted": 48,
+            "ok": 2
+          },
+          "teammate": [
+            "ok",
+            "ok",
+            "human_quota_exhausted"
+          ]
+        },
+        "mcp": {
+          "valid": true,
+          "status": 429,
+          "code": "human_quota_exhausted"
+        },
+        "pay": {
+          "results": {
+            "HumanCapExceeded": 40,
+            "ok": 10
+          },
+          "spent_umec": "100000"
+        },
+        "report": {
+          "counted": true,
+          "reputation": "500 -> 400"
+        },
+        "receipt": {
+          "humans": 2,
+          "total_units": 4,
+          "my_units": 2,
+          "proof_verified": true
+        },
+        "kill": {
+          "refused": "50/50",
+          "under_5s": true
+        }
+      },
+      "timings_ms": {
+        "modeA": 227,
+        "modeB": 483,
+        "pay": 939,
+        "kill_first": 323,
+        "kill_all": 571,
+        "kill_all_gateway": 570
+      },
+      "txs": {
+        "register_service": "82AE38CF35A57811C65EA90B02DC26476FF1A88893F3715EB86DDAD5E91A0FFC",
+        "verify_service": "71948EC556E59D27FB6C673C5D9EAACDD68E12D6E26A72BDD04C70329EDBDC69",
+        "bind": "B71FB7ED3A68CA4D9ACA5F670E81D88B2BB0BCA1159CE267AA6D5C9C4BB30A8C",
+        "register_agents": "6BDD2708B73C3F6DEB097BE8609CDC562943F8F5D2559860B0D92599ECA8A6CA",
+        "pay": "E815C586FC4E3EC9CF7D675DF363C5A622CED5F726705EFEA21565DCC1C5F0AE",
+        "report": "2A951440907569B251513D9F2FB251EED98CBBE4DE58ED312B3FD784E0C43BDE",
+        "receipt": "5447BD87F2500BC90206255822221F8ED17CDB6BE776738616A0647E90D33A6D",
+        "revoke_all": "B380A23ACC1988335AD7A9063D5E97E324A52254DE3275DCA2821078B33F6F98"
+      }
+    },
+    {
+      "run": 3,
+      "service_id": "ticketdrop-e2e-mxdxpdnt-3",
+      "human": "me1dswwlz08a8fdn0cl5lkce5et5z8dar7yxarhw4",
+      "outcome": {
+        "modeA": {
+          "sold": 20,
+          "results": {
+            "ok": 20,
+            "sold_out": 80
+          }
+        },
+        "modeB": {
+          "sold": 4,
+          "results": {
+            "human_quota_exhausted": 48,
+            "ok": 2
+          },
+          "teammate": [
+            "ok",
+            "ok",
+            "human_quota_exhausted"
+          ]
+        },
+        "mcp": {
+          "valid": true,
+          "status": 429,
+          "code": "human_quota_exhausted"
+        },
+        "pay": {
+          "results": {
+            "HumanCapExceeded": 40,
+            "ok": 10
+          },
+          "spent_umec": "100000"
+        },
+        "report": {
+          "counted": true,
+          "reputation": "500 -> 400"
+        },
+        "receipt": {
+          "humans": 2,
+          "total_units": 4,
+          "my_units": 2,
+          "proof_verified": true
+        },
+        "kill": {
+          "refused": "50/50",
+          "under_5s": true
+        }
+      },
+      "timings_ms": {
+        "modeA": 347,
+        "modeB": 443,
+        "pay": 1520,
+        "kill_first": 288,
+        "kill_all": 519,
+        "kill_all_gateway": 518
+      },
+      "txs": {
+        "register_service": "5A0AE16B443BEEFFB30D2C92DF3700C239E1E24597CAF359AEECB3BC3E0D7299",
+        "verify_service": "28C698D3291E3310D035AD195C68E1BFC1E47071C59CB2ED42B34098FD063026",
+        "bind": "3E34F2F0E59A8EEC08ED99C16B1C7FBEB0FC9248A7BF3AB1FB286E655637148A",
+        "register_agents": "92A1DD7CEF82A5E247C3C1EF7A9E80B983258C97B6D486EBFEBECFEFD5F231F5",
+        "pay": "07F1BADF09791AA7551CAB92667B99F758EF9D379EF226AA5A10F87EFE0EBF09",
+        "report": "F55F5978B5E9FF02630522955C7162000E37EA84660CC67206D9648CA7DED31E",
+        "receipt": "16360A34FB06D3744727A7874A9755807CEA10BB4FC2CC6D764565B7134D861D",
+        "revoke_all": "AAF2028F90352F9402998AC3F932990053DA8EE0834C67DF81D0158113499DD1"
+      }
+    }
+  ]
+}

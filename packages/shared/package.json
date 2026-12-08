@@ -1,0 +1,26 @@
+{
+  "name": "@pentos/shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Canonical Pentos payloads, signing, chain config and shared types",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "golden": "tsx scripts/gen-golden.ts"
+  },
+  "dependencies": {
+    "@noble/hashes": "^2.0.0",
+    "@noble/secp256k1": "^3.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "pentos": "1",
+  "service_id": "ticketdrop",
+  "routes": {
+    "POST /tickets": { "scope": "tickets:buy", "cost": 1 },
+    "GET /attendees": { "scope": "attendees:read", "cost": 0 }
+  },
+  "per_human": { "window": "1d", "units": 2 },
+  "per_agent": { "window": "1d", "units": 2 },
+  "min_reputation": 300,
+  "require_bound": true
+}
