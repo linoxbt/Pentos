@@ -45,7 +45,8 @@ export function readConfig(e: Record<string, string | undefined> = {
     },
     gasPrice: e.gasPrice || '0.02umec',
     attestorUrl: (e.attestorUrl || '').replace(/\/$/, ''),
-    services: (e.services || '')
+    // empty = this same origin, which serves TicketDrop's gateway routes
+    services: (e.services || (typeof window !== 'undefined' ? window.location.origin : ''))
       .split(',')
       .map((s) => s.trim().replace(/\/$/, ''))
       .filter(Boolean),

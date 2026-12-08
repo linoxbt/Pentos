@@ -3,8 +3,8 @@ import type { ReactNode } from 'react';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'TicketDrop · Pentos demo',
-  description: 'HARBOR Demo Night: 20 tickets, 50 agents, 1 human.',
+  title: 'Pentos',
+  description: '50 agents. 1 human. 1 shared quota.',
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

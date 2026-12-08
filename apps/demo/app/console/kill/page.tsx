@@ -29,7 +29,7 @@ function KillScreen() {
       <Card title="Kill switch">
         <p className="text-sm text-neutral-400">
           Nothing to stop: bind your ME ID first.{' '}
-          <Link className="underline" href="/">
+          <Link className="underline" href="/console">
             Go to Bind
           </Link>
         </p>

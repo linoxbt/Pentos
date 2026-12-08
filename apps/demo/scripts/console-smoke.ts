@@ -3,7 +3,7 @@
  * fresh human -> Bind -> 3 agents (keys downloaded once) -> cap + deposit ->
  * Usage (live gateway counter + reputation) -> kill switch, in Chromium at 360 px.
  *
- *   pnpm --filter @pentos/console e2e
+ *   pnpm --filter @pentos/demo e2e:console
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -22,7 +22,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../../..');
 loadEnv({ path: resolve(root, '.env.devnet'), quiet: true });
 const env = process.env as Record<string, string>;
-const SHOTS = process.env.SMOKE_SHOTS ?? resolve(root, 'apps/console/.smoke');
+const SHOTS = process.env.SMOKE_SHOTS ?? resolve(root, 'apps/demo/.smoke');
 mkdirSync(SHOTS, { recursive: true });
 const PORTS = { console: 3101, attestor: 8797, gateway: 8798 };
 const procs: ChildProcess[] = [];
@@ -105,7 +105,7 @@ async function main() {
     NEXT_PUBLIC_PENTOS_DEV_SIGNER: '1',
     NEXT_TELEMETRY_DISABLED: '1',
   };
-  const consoleDir = resolve(root, 'apps/console');
+  const consoleDir = resolve(root, 'apps/demo');
   if (!process.env.SMOKE_SKIP_BUILD) {
     log('next build');
     await new Promise<void>((ok, fail) => {
@@ -114,7 +114,7 @@ async function main() {
     });
   }
   run('pnpm', ['exec', 'next', 'start', '-p', String(PORTS.console), '-H', '127.0.0.1'], pub, consoleDir, 'console');
-  await Promise.all([waitHttp(`http://127.0.0.1:${PORTS.console}/`), waitHttp(`http://127.0.0.1:${PORTS.attestor}/v1/pubkey`)]);
+  await Promise.all([waitHttp(`http://127.0.0.1:${PORTS.console}/console`), waitHttp(`http://127.0.0.1:${PORTS.attestor}/v1/pubkey`)]);
 
   // 4. drive it
   // the preinstalled Playwright resolves at runtime; it is not a dependency of this package
@@ -128,7 +128,7 @@ async function main() {
   const nav = (name: string) => page.getByRole('navigation').getByRole('link', { name, exact: true }).click();
   const T = { timeout: 30_000 };
 
-  await page.goto(`http://127.0.0.1:${PORTS.console}/`);
+  await page.goto(`http://127.0.0.1:${PORTS.console}/console`);
   await page.locator('textarea[name=dev-mnemonic]').fill(human.mnemonic);
   await page.getByRole('button', { name: 'Use mnemonic' }).click();
   await page.getByTestId('checked-address').filter({ hasText: address }).waitFor(T);

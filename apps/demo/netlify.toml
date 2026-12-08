@@ -1,6 +1,8 @@
+# Built by the Netlify Next.js runtime. The build needs publish = .next; the runtime then writes the
+# browser assets to .netlify/static, which is what gets deployed (see docs/RUNBOOK.md step 7).
 [build]
   command = "pnpm --filter @pentos/demo build"
-  publish = "apps/demo/.netlify/static"
+  publish = "apps/demo/.next"
 
 [build.environment]
   NODE_VERSION = "22"

@@ -314,7 +314,7 @@ function AgentsScreen() {
       <Card title="Agents">
         <p className="text-sm text-neutral-400">
           Bind your ME ID first.{' '}
-          <Link className="underline" href="/">
+          <Link className="underline" href="/console">
             Go to Bind
           </Link>
         </p>

@@ -70,15 +70,28 @@ This hashes `policy.json`, sends `RegisterService` from the operator (or `Update
 URL changed), and prints the service id and policy hash. The admin then marks it verified so reports
 count toward reputation: add `--verify` when the admin key is in `.env` (`DEPLOYER_MNEMONIC` / admin).
 
-## 7. Apps (Vercel)
+## 7. The web app (Netlify)
 
-**apps/demo** (TicketDrop): `PENTOS_CHAIN_ID`, `PENTOS_RPC`, `PENTOS_WS`, `PENTOS_CONTRACT`,
-`PENTOS_EXPLORER_TX_URL`, `OPERATOR_MNEMONIC` (signs receipts and reports), `UPSTASH_REDIS_REST_URL` +
-`UPSTASH_REDIS_REST_TOKEN` (required on Vercel: the in-memory store only works on one instance),
-`DEMO_ADMIN_TOKEN`, `PENTOS_EPOCH_SECS=600`.
+`apps/demo` is the one app people open: landing page `/`, console `/console`, TicketDrop `/ticketdrop`
+and `/live`, plus TicketDrop's gateway routes. One site, one URL.
 
-**apps/console**: the `NEXT_PUBLIC_PENTOS_*` variables in `apps/console/.env.example`, with
-`NEXT_PUBLIC_PENTOS_SERVICES=https://<demo-host>` and `NEXT_PUBLIC_PENTOS_DEV_SIGNER=0`.
+Server variables (Netlify site settings → Environment variables): `PENTOS_CHAIN_ID`, `PENTOS_RPC`,
+`PENTOS_WS`, `PENTOS_CONTRACT`, `PENTOS_EXPLORER_TX_URL`, `OPERATOR_MNEMONIC` (signs receipts and
+reports), `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (needed in production: the in-memory store
+is per function instance), `DEMO_ADMIN_TOKEN`, `PENTOS_EPOCH_SECS=600`. Leave `DEMO_MODE` unset (Mode B)
+once the chain is configured.
+
+Console variables are baked in at build time: the `NEXT_PUBLIC_PENTOS_*` values in
+`apps/demo/.env.console.example`, with `NEXT_PUBLIC_PENTOS_DEV_SIGNER=0`. Leave
+`NEXT_PUBLIC_PENTOS_SERVICES` empty to use this same origin.
+
+Deploy from the repo root with the Netlify CLI (the Next.js runtime builds the server function):
+
+```bash
+netlify link --id <site-id>            # run inside apps/demo once
+netlify build --offline --filter @pentos/demo
+netlify deploy --no-build --prod --filter @pentos/demo --dir "$PWD/apps/demo/.netlify/static"
+```
 
 The demo refuses to boot if the on-chain policy hash differs from `policy.json` (re-run step 6 after
 any policy change).

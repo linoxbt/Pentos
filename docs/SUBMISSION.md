@@ -50,7 +50,7 @@ kill switch stops all 50. `/live` shows it in split screen.
 | Project description (above), in English | Done |
 | Repo link, final commit hash, run instructions; reviewer access if private | Run instructions in the README; link and hash at submit time |
 | Video, 3 to 5 min, English narration or subtitles (script: spec 24) | To record against the testnet |
-| Experience mode: console and TicketDrop URLs, plus local run steps | Local run steps: README and [DEVNET.md](DEVNET.md); URLs after the Vercel deploy ([RUNBOOK.md](RUNBOOK.md) step 7) |
+| Experience mode: console and TicketDrop URLs, plus local run steps | One URL: https://pentos-app.netlify.app (console at `/console`, TicketDrop at `/ticketdrop` and `/live`); chain actions wait for the testnet. Local run steps: README and [DEVNET.md](DEVNET.md) |
 | Run records: code ID, contract, tx hashes for bind, register, pay, revoke_all, receipt, report | Devnet: README **Run records**. Testnet: `pnpm --filter @pentos/demo e2e` with the testnet env file, then copy |
 | Commit history inside the event window | Yes |
 | Submitted by 20 Dec (buffer); hard deadline 21 Dec 15:59 UTC | Pending |

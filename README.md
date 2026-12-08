@@ -16,7 +16,7 @@ Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), on ME 
 | M3 Gateway, SDK, TicketDrop A/B, swarm | Done: gateway + agent SDK (unit, real-Redis atomicity, adapters), TicketDrop Mode A sweeps 20, Mode B sells exactly 2 and refuses 48 with `human_quota_exhausted` (devnet e2e x3) |
 | M4 Vault/PaySigned in relayer + Allowance | Relayer + SDK `pay()` done (unit + devnet: 50 concurrent pays, exactly 10 land). Allowance screen done |
 | M5 Receipts, reports, kill switch, MCP | Kill switch (websocket, ~0.1-0.5 s from broadcast on the devnet), receipts + proofs, reports, MCP server (stdio + Streamable HTTP), console Usage (in-browser proof check) and Kill screens done |
-| M6 /live + README run records | `/live` done; devnet run records below. Testnet records and the video wait on ME Hub endpoints ([docs/RUNBOOK.md](docs/RUNBOOK.md)) |
+| M6 /live + README run records | `/live` done; devnet run records below; deployed as one Netlify site. Testnet records and the video wait on ME Hub endpoints ([docs/RUNBOOK.md](docs/RUNBOOK.md)) |
 
 ## Repository layout
 
@@ -29,8 +29,8 @@ packages/gateway/     @pentos/gateway: pipeline, policy hash, atomic Lua quota, 
 packages/mcp/         @pentos/mcp server (stdio + Streamable HTTP)
 services/attestor/    ME ID attestor (Fastify)
 services/relayer/     PaySigned relayer (Fastify): simulate, ordered broadcast, parsed contract errors
-apps/console/         Next.js console: Bind, Agents, Allowance, Usage, Kill switch
-apps/demo/            TicketDrop (Mode A / Mode B), swarm runner, /live split screen, devnet e2e
+apps/demo/            The web app (one Next.js app, one URL): landing page at /, console at /console,
+                      TicketDrop at /ticketdrop + /live and its gateway routes; swarm runner, devnet e2e
 scripts/              keygen.ts, deploy.ts, register-service.ts, devnet.sh
 deployments/          devnet.json / testnet.json (deploy.ts), devnet-runs.json (demo e2e)
 docs/                 Build spec, PHASES, DEVNET, RUNBOOK, SUBMISSION, ERRORS
@@ -165,9 +165,24 @@ Relayer choices the spec leaves open:
 
 - **MEC decimals.** The demo amounts assume 6 decimals (0.01 MEC = 10000 umec). Set `PENTOS_MEC_DECIMALS` once confirmed, and derive amounts with `toBaseUnits`.
 
+## Web app
+
+Everything a person opens lives in one Next.js app, `apps/demo`, at one URL (deployed: https://pentos-app.netlify.app; chain actions wait for the ME testnet):
+
+| Path | |
+|---|---|
+| `/` | Landing page: what Pentos is, how it works, the recorded devnet runs |
+| `/console/...` | The console (below) |
+| `/ticketdrop`, `/live` | The TicketDrop demo and its big-screen view (see Demo) |
+| `/tickets`, `/events`, `/attendees`, `/.well-known/pentos.json`, `/pentos/v1/*` | TicketDrop's API and Pentos gateway routes, at the origin root where agents expect them |
+
+```bash
+pnpm --filter @pentos/demo dev        # http://localhost:3000
+```
+
 ## Console
 
-`apps/console` is the human's app (spec 14): Next.js App Router, Tailwind and CosmJS, dark, built for a 360 px screen in the ME Pass browser or desktop Keplr.
+`/console` is the human's app (spec 14): Next.js App Router, Tailwind and CosmJS, dark, built for a 360 px screen in the ME Pass browser or desktop Keplr.
 
 | Screen | What it does |
 |---|---|
@@ -177,11 +192,11 @@ Relayer choices the spec leaves open:
 | Usage | Reputation; per service: units used today vs quota, recent receipts, and "check mine", which verifies the gateway's Merkle proof in the browser against the on-chain root |
 | Kill | Active agent count, last kill switch, and the big red button (`RevokeAll`, with a confirm step) |
 
-Wallets: an injected ME Pass provider if present, Keplr or Leap otherwise, after `experimentalSuggestChain`. A mnemonic signer exists for the local devnet only (`NEXT_PUBLIC_PENTOS_DEV_SIGNER=1`) and is refused on `mechain_*` chain IDs. Configuration is in `apps/console/.env.example`.
+Wallets: an injected ME Pass provider if present, Keplr or Leap otherwise, after `experimentalSuggestChain`. A mnemonic signer exists for the local devnet only (`NEXT_PUBLIC_PENTOS_DEV_SIGNER=1`) and is refused on `mechain_*` chain IDs. Configuration is in `apps/demo/.env.console.example`. With `NEXT_PUBLIC_PENTOS_SERVICES` empty, the Usage screen reads this same origin's gateway (TicketDrop).
 
 ```bash
-pnpm --filter @pentos/console dev     # http://localhost:3100
-pnpm --filter @pentos/console e2e     # devnet smoke: bind, 3 agents, cap, deposit, usage, kill switch in Chromium at 360 px
+pnpm --filter @pentos/demo dev            # http://localhost:3000/console
+pnpm --filter @pentos/demo e2e:console    # devnet smoke: bind, 3 agents, cap, deposit, usage, kill switch in Chromium at 360 px
 ```
 
 Gateways serve `GET /pentos/v1/human/{did_hash}` (units used in the current window) and the discovery and proof routes with `Access-Control-Allow-Origin: *`, so the console can read them from the browser.
@@ -214,7 +229,7 @@ The key is read from `PENTOS_AGENT_KEY` and is never returned by a tool or writt
 
 ## Demo: TicketDrop, swarm and /live
 
-`apps/demo` is the demo service from spec 15: a Next.js app selling 20 tickets to "HARBOR Demo Night".
+TicketDrop is the demo service from spec 15, part of the same app: 20 tickets to "HARBOR Demo Night".
 
 | Route | |
 |---|---|
