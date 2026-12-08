@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pentos: 50 agents. 1 human. 1 shared quota.</title>
+<meta name="description" content="Pentos binds AI agents to the verified human who answers for them. One shared quota, one spending cap and one kill switch per human, on ME Hub.">
+<style>
+  :root {
+    --bg: #0a0a0a; --panel: #111; --line: #232323; --text: #f5f5f5; --muted: #9a9a9a; --dim: #666;
+    --green: #22c55e; --red: #dc2626; --amber: #f59e0b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); color: var(--text); font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { margin: 0; }
+  a { color: inherit; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  header.top { display: flex; justify-content: space-between; align-items: center; padding: 20px 0; }
+  header.top b { font-size: 18px; letter-spacing: -0.01em; }
+  header.top nav a { color: var(--muted); text-decoration: none; margin-left: 20px; font-size: 14px; }
+  header.top nav a:hover { color: var(--text); }
+
+  .hero { padding: 72px 0 56px; display: grid; grid-template-columns: 1.1fr 1fr; gap: 48px; align-items: center; }
+  .eyebrow { font-family: var(--mono); font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+  h1 { font-size: clamp(40px, 6vw, 68px); line-height: 1.02; letter-spacing: -0.035em; margin: 14px 0 22px; }
+  h1 em { font-style: normal; color: var(--green); }
+  .lede { color: #cfcfcf; font-size: 19px; max-width: 34em; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+  .btn { display: inline-flex; align-items: center; min-height: 46px; padding: 0 20px; border-radius: 12px; text-decoration: none; font-weight: 600; border: 1px solid var(--line); }
+  .btn.primary { background: var(--text); color: #0a0a0a; border-color: var(--text); }
+  .btn:hover { border-color: #555; }
+
+  .grid50 { display: grid; grid-template-columns: repeat(10, 1fr); gap: 6px; padding: 22px; border: 1px solid var(--line); border-radius: 24px; background: var(--panel); }
+  .grid50 span { aspect-ratio: 1; border-radius: 6px; background: var(--red); opacity: 0.85; }
+  .grid50 span.ok { background: var(--green); opacity: 1; }
+  .grid50 + p { font-family: var(--mono); font-size: 13px; color: var(--muted); margin: 12px 4px 0; }
+
+  section { padding: 56px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 30px; letter-spacing: -0.02em; margin: 0 0 8px; }
+  .sub { color: var(--muted); margin: 0 0 32px; max-width: 46em; }
+
+  .cols3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .card { border: 1px solid var(--line); border-radius: 18px; padding: 22px; background: var(--panel); }
+  .card h3 { margin: 0 0 6px; font-size: 17px; }
+  .card p { margin: 0; color: #c4c4c4; font-size: 15px; }
+  .card .n { font-family: var(--mono); color: var(--dim); font-size: 13px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; }
+  td code, .mono { font-family: var(--mono); font-size: 13px; }
+  td.big { font-family: var(--mono); font-size: 15px; white-space: nowrap; }
+  .g { color: var(--green); } .r { color: #f87171; } .a { color: var(--amber); }
+  .tablebox { border: 1px solid var(--line); border-radius: 18px; overflow-x: auto; background: var(--panel); }
+  .tablebox table tr:last-child td { border-bottom: 0; }
+
+  .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  figure { margin: 0; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--panel); }
+  figure img { display: block; width: 100%; height: auto; }
+  figcaption { padding: 12px 16px; font-size: 14px; color: var(--muted); border-top: 1px solid var(--line); }
+  .phones { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; max-width: 820px; }
+
+  .notice { border: 1px solid rgba(245,158,11,0.45); background: rgba(120,53,15,0.25); color: #fcd9a0; border-radius: 14px; padding: 14px 18px; font-size: 15px; }
+  .links { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .links a { text-decoration: none; }
+  .links .card:hover { border-color: #444; }
+  .links .card p { color: var(--muted); }
+  footer { padding: 40px 0 60px; color: var(--dim); font-size: 14px; border-top: 1px solid var(--line); }
+
+  @media (max-width: 860px) {
+    .hero, .cols3, .shots, .links { grid-template-columns: 1fr; }
+    .phones { grid-template-columns: 1fr 1fr; }
+    header.top nav { display: none; }
+    .hero { padding-top: 40px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <b>Pentos</b>
+    <nav>
+      <a href="#how">How it works</a>
+      <a href="#results">Results</a>
+      <a href="#demo">Demo</a>
+      <a href="https://github.com/linoxbt/Pentos">GitHub</a>
+    </nav>
+  </header>
+
+  <div class="hero">
+    <div>
+      <div class="eyebrow">MetaEarth Hackathon 2026 · HARBOR · AI &amp; Trust Infrastructure</div>
+      <h1>50 agents.<br>1 human.<br><em>1 shared quota.</em></h1>
+      <p class="lede">Pentos binds every AI agent to the verified human who answers for it. Services that run the Pentos gateway count quotas, spending and accountability per human, so one person with 50 agents gets one share, not fifty. One on-chain kill switch stops them all.</p>
+      <div class="cta">
+        <a class="btn primary" href="#results">See the recorded runs</a>
+        <a class="btn" href="https://github.com/linoxbt/Pentos">Source on GitHub</a>
+      </div>
+    </div>
+    <div>
+      <div class="grid50" aria-label="50 agents of one human: 2 bought a ticket, 48 refused">
+        <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span class="ok"></span><span class="ok"></span>
+      </div>
+      <p>One human's 50 agents vs a limit of 2 per human: 2 served, 48 × <span class="r">human_quota_exhausted</span></p>
+    </div>
+  </div>
+
+  <section>
+    <h2>The problem</h2>
+    <p class="sub">AI agents are legitimate traffic. But free tiers, limited drops, faucets and votes limit per account or per API key, so one person running 50 agents takes 50 shares of everything. Blocking agents punishes everyone; ignoring them rewards whoever runs the most.</p>
+  </section>
+
+  <section id="how">
+    <h2>How it works</h2>
+    <p class="sub">A CosmWasm contract on ME Hub holds the registry, the money and the rules. A gateway in front of any service enforces them per human.</p>
+    <div class="cols3">
+      <div class="card"><div class="n">01 · Bind</div><h3>One ME ID, one principal</h3><p>The human binds their address to their ME ID. The attestor signs, the contract verifies, and a DID can own only one principal.</p></div>
+      <div class="card"><div class="n">02 · Register</div><h3>Agents with scopes and caps</h3><p>Up to 50 agent keys per transaction, each with scopes, a daily spending cap and an expiry. Keys are made in the browser; only public keys go on-chain.</p></div>
+      <div class="card"><div class="n">03 · Gate</div><h3>A shared quota, atomically</h3><p>Every request is signed by the agent. The gateway resolves its human and charges one shared counter in a single Lua script, so 200 concurrent requests never oversell.</p></div>
+      <div class="card"><div class="n">04 · Pay</div><h3>A shared spending cap</h3><p>Agents pay from the human's MEC vault through a relayer. The contract enforces one daily cap across all of that human's agents.</p></div>
+      <div class="card"><div class="n">05 · Account</div><h3>Receipts and reputation</h3><p>Each epoch the gateway posts a Merkle root of usage; anyone can verify their own inclusion proof. Abuse reports lower the human's reputation.</p></div>
+      <div class="card"><div class="n">06 · Kill</div><h3>One switch, every agent</h3><p>RevokeAll bumps the human's epoch. Gateways hear the event over the websocket and refuse every agent at once.</p></div>
+    </div>
+  </section>
+
+  <section id="results">
+    <h2>Results: the demo, end to end, three times</h2>
+    <p class="sub">The full demo script ran three times in a row on a local ME Hub devnet (wasmd 0.43, wasmvm 1.4, prefix <span class="mono">me</span>), each run with fresh humans and its own service. Every assertion passed, and all three runs produced identical outcomes.</p>
+    <div class="tablebox">
+      <table>
+        <thead><tr><th>Scene</th><th>Outcome (all 3 runs)</th></tr></thead>
+        <tbody>
+          <tr><td>Mode A: per-API-key limits, 50 keys × 2 tries</td><td class="big"><span class="r">20 of 20 tickets</span> swept by one person</td></tr>
+          <tr><td>Mode B: Pentos, the same human's 50 agents</td><td class="big"><span class="g">2 ok</span> · <span class="r">48 human_quota_exhausted</span></td></tr>
+          <tr><td>A teammate (a second human) in Mode B</td><td class="big"><span class="g">ok, ok</span>, then quota exhausted</td></tr>
+          <tr><td>An MCP agent of the first human</td><td class="big"><span class="r">429 human_quota_exhausted</span></td></tr>
+          <tr><td>50 concurrent payments of 0.01 MEC, cap 0.1 MEC</td><td class="big"><span class="g">10 land</span> · <span class="r">40 HumanCapExceeded</span></td></tr>
+          <tr><td>An agent reads outside its scope 3 times</td><td class="big">auto report · reputation <span class="a">500 → 400</span></td></tr>
+          <tr><td>Epoch receipt</td><td class="big">personal Merkle proof <span class="g">verifies</span> on-chain</td></tr>
+          <tr><td>Kill switch: RevokeAll while all 50 agents probe</td><td class="big"><span class="g">50/50 refused in 0.52 to 0.78 s</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="sub" style="margin-top:16px">Contract <span class="mono">me1nc5tatafv6eyq7llkr2gv50ff9e22mnf70qgjlv737ktmt4eswrq56km49</span> (code ID 2). Every transaction hash, for bind, register, pay, report, receipt and revoke_all in all three runs, is in the <a href="https://github.com/linoxbt/Pentos#run-records">README run records</a>.</p>
+  </section>
+
+  <section id="demo">
+    <h2>TicketDrop, live</h2>
+    <p class="sub">The demo service sells 20 tickets to "HARBOR Demo Night". <span class="mono">/live</span> is the big-screen view: sales counter, one cell per agent, on-chain feed and the kill-switch timer. These are screenshots from run 1.</p>
+    <div class="shots">
+      <figure><img src="img/run1-1-mode-a.png" alt="Mode A: all 20 tickets sold to one person's API keys" loading="lazy"><figcaption>Mode A: per-key limits. One person's 50 keys take all 20 tickets.</figcaption></figure>
+      <figure><img src="img/run1-2-mode-b.png" alt="Mode B: 2 agents green, 48 red" loading="lazy"><figcaption>Mode B: Pentos. 2 green, 48 refused; the teammate still buys 2.</figcaption></figure>
+      <figure><img src="img/run1-3-pay.png" alt="Payments: 10 land, 40 revert" loading="lazy"><figcaption>50 concurrent payments against a 0.1 MEC cap: exactly 10 land.</figcaption></figure>
+      <figure><img src="img/run1-4-kill.png" alt="Kill switch: all 50 agents refused in 0.78 s" loading="lazy"><figcaption>One RevokeAll: all 50 agents refused 0.78 s after broadcast.</figcaption></figure>
+    </div>
+
+    <h2 style="margin-top:48px">The console</h2>
+    <p class="sub">The human's app, built for a phone in the ME Pass browser: bind, agents, allowance, usage with in-browser proof checks, and the kill switch.</p>
+    <div class="phones">
+      <figure><img src="img/4-agents.png" alt="Agents screen" loading="lazy"><figcaption>Agents: scopes, caps, expiry</figcaption></figure>
+      <figure><img src="img/6-usage.png" alt="Usage screen" loading="lazy"><figcaption>Usage and reputation</figcaption></figure>
+      <figure><img src="img/8-kill-after.png" alt="Kill screen after RevokeAll" loading="lazy"><figcaption>Kill switch, confirmed on-chain</figcaption></figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>Try it</h2>
+    <p class="notice">Status: everything above ran on a local ME Hub devnet. The ME testnet (<span class="mono">mechain_400-1</span>) deployment is pending its public RPC endpoints, so the hosted apps below load but can't reach a chain yet. Until then, TicketDrop's Mode A works, and the console shows its screens without chain actions.</p>
+    <div class="links" style="margin-top:20px">
+      <a href="https://pentos-console.netlify.app"><div class="card"><h3>Console →</h3><p>Bind, agents, allowance, usage, kill switch</p></div></a>
+      <a href="https://pentos-ticketdrop.netlify.app/live"><div class="card"><h3>TicketDrop /live →</h3><p>The demo service and its split-screen view</p></div></a>
+      <a href="https://github.com/linoxbt/Pentos"><div class="card"><h3>Source and docs →</h3><p>Contract, gateway, SDK, MCP server, run it locally</p></div></a>
+    </div>
+  </section>
+
+  <section>
+    <h2>Built with ME</h2>
+    <p class="sub">ME ID through the DID module (verified in-contract via attestor signatures) · the <span class="mono">pentos</span> CosmWasm contract on ME Hub · MEC vault and payments · contract events for real-time revocation · on-chain receipts and reports · an agent SDK and an MCP server so any MCP agent can act under Pentos.</p>
+  </section>
+
+  <footer>Pentos · MIT licensed · MetaEarth Hackathon 2026, HARBOR track</footer>
+</div>
+</body>
+</html>

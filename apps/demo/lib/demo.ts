@@ -207,6 +207,8 @@ export interface LiveSnapshot {
   kill: (KillTimer & { firstMs?: number; allMs?: number; agents: number }) | null;
   explorerTx: string;
   serviceId: string;
+  /** false when PENTOS_RPC / PENTOS_CONTRACT are unset: Mode B, reports and receipts are unavailable */
+  chain: boolean;
 }
 
 export async function snapshot(): Promise<LiveSnapshot> {
@@ -238,6 +240,7 @@ export async function snapshot(): Promise<LiveSnapshot> {
       : null,
     explorerTx: process.env.PENTOS_EXPLORER_TX_URL ?? '',
     serviceId: loadPolicy().service_id,
+    chain: Boolean(process.env.PENTOS_RPC && process.env.PENTOS_CONTRACT),
   };
 }
 

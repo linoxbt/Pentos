@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import type { FeedItem, LiveSnapshot } from '@/lib/demo';
 import { useLive } from '@/lib/use-live';
+import { NoChainBanner } from '@/components/no-chain';
 
 const REASON_TEXT: Record<string, string> = {
   ok: 'bought a ticket',
@@ -97,6 +98,11 @@ export default function Live() {
           <div className="mt-2 inline-flex rounded-full bg-neutral-800 px-3 py-1 text-sm" data-testid="mode">
             {d ? (d.mode === 'A' ? 'Mode A · 2 per API key' : 'Mode B · Pentos, 2 per human') : '…'}
           </div>
+          {d && !d.chain && (
+            <div className="mt-4">
+              <NoChainBanner />
+            </div>
+          )}
         </div>
         <div className="py-10">
           <div className="font-mono text-[120px] leading-none font-bold tabular-nums" data-testid="sold">

@@ -34,7 +34,15 @@ export function Shell({ children }: { children: ReactNode }) {
           <span className="text-xs text-neutral-500">{config.chain.chainId}</span>
         )}
       </header>
-      <main className="flex-1 space-y-4 px-4 py-4 pb-28">{children}</main>
+      <main className="flex-1 space-y-4 px-4 py-4 pb-28">
+        {(!config.chain.rpc || !config.chain.contract) && (
+          <div className="rounded-xl border border-amber-700/60 bg-amber-950/40 p-3 text-sm text-amber-200" data-testid="no-chain">
+            Not connected to a chain yet: the ME testnet deployment is pending, so binding, agents, payments and the kill
+            switch can&apos;t be used here. Everything has been run end to end on a local devnet (see the README).
+          </div>
+        )}
+        {children}
+      </main>
       <nav className="fixed inset-x-0 bottom-0 z-10 border-t border-neutral-900 bg-neutral-950/95 backdrop-blur">
         <ul className="mx-auto grid max-w-md grid-cols-5">
           {TABS.map((t) => {

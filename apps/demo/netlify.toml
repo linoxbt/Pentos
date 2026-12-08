@@ -1,0 +1,7 @@
+[build]
+  command = "pnpm --filter @pentos/demo build"
+  publish = "apps/demo/.next"
+
+[build.environment]
+  NODE_VERSION = "22"
+  NEXT_TELEMETRY_DISABLED = "1"

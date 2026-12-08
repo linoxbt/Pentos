@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useLive } from '@/lib/use-live';
+import { NoChainBanner } from '@/components/no-chain';
 
 export default function Home() {
   const { data: d } = useLive(1000);
@@ -10,6 +11,7 @@ export default function Home() {
         <div className="text-sm uppercase tracking-wide text-neutral-400">TicketDrop</div>
         <h1 className="text-4xl font-semibold tracking-tight">HARBOR Demo Night</h1>
       </div>
+      {d && !d.chain && <NoChainBanner />}
       <div className="rounded-2xl border border-neutral-800 p-5">
         <div className="font-mono text-6xl font-bold tabular-nums">{d ? d.remaining : '–'}</div>
         <div className="text-neutral-400">of 20 tickets left</div>
