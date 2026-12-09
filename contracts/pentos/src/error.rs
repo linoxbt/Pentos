@@ -91,6 +91,19 @@ pub enum ContractError {
 
     #[error("PipeInField")]
     PipeInField,
+
+    /// Funds were attached to a message that does not accept them (only
+    /// Deposit and PostBond are payable).
+    #[error("NonPayable")]
+    NonPayable,
+
+    /// RegisterAgents with an empty `agents` list.
+    #[error("EmptyBatch")]
+    EmptyBatch,
+
+    /// `migrate` refused: state of another contract, or a downgrade.
+    #[error("InvalidMigration: {reason}")]
+    InvalidMigration { reason: String },
 }
 
 impl ContractError {

@@ -106,6 +106,8 @@ export const FRIENDLY: Partial<Record<string, string>> = {
   InvalidField: 'One of the values is out of range',
   InsufficientVault: 'The vault does not hold that much',
   WrongDenom: 'Deposits must be in MEC',
+  NonPayable: 'This action does not take funds; send it without MEC attached',
+  EmptyBatch: 'Add at least one agent',
 };
 
 export class TxError extends Error {

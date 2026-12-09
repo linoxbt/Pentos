@@ -138,6 +138,8 @@ function NewAgents({ onCreated }: { onCreated: (k: GeneratedAgent[]) => void }) 
           expiry: expiryFromDays(Number(days), Math.floor(Date.now() / 1000)),
         },
         n,
+        // each fresh key signs its own registration (proof of possession)
+        { chainId: config.chain.chainId, contract: config.chain.contract, owner: w.address },
       );
     } catch (e) {
       if (e instanceof InputError) return setErr({ field: e.field, message: e.message });

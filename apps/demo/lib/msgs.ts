@@ -2,13 +2,14 @@
  * Contract message builders. Pure functions that apply the contract's own
  * limits up front, so the human sees a clear error before signing anything.
  */
-import { fromBaseUnits, generateKey, toBaseUnits, type AgentView, type ExecuteMsg, type NewAgent } from '@pentos/shared';
+import { fromBaseUnits, generateKey, signRegistration, toBaseUnits, type AgentView, type ExecuteMsg, type NewAgent } from '@pentos/shared';
 
 export const MAX_BATCH = 50;
 export const MAX_SCOPES = 16;
 export const MAX_LABEL = 32;
 export const SCOPE_RE = /^[a-z0-9:_-]{1,32}$/;
 export const PUBKEY_RE = /^0[23][0-9a-f]{64}$/;
+export const SIG_RE = /^[0-9a-f]{128}$/;
 export const PRESET_SCOPES = ['tickets:buy', 'api:read', 'pay'] as const;
 
 export class InputError extends Error {
@@ -50,7 +51,8 @@ export function positiveUmec(display: string, decimals: number, field = 'amount'
 }
 
 export function expiryFromDays(days: number, nowSecs: number): number {
-  if (!Number.isFinite(days) || days <= 0 || days > 3650) throw new InputError('expiry', 'Expiry must be 1 to 3650 days');
+  // the contract accepts agent expiries up to 365 days ahead
+  if (!Number.isFinite(days) || days <= 0 || days > 365) throw new InputError('expiry', 'Expiry must be 1 to 365 days');
   return nowSecs + Math.round(days * 86400);
 }
 
@@ -82,10 +84,22 @@ export function batchLabels(base: string, n: number): string[] {
   return Array.from({ length: n }, (_, i) => `${stem}-${String(i + 1).padStart(width, '0')}`);
 }
 
-/** Keys are generated in the browser; only public keys go on-chain. */
+/** Who registers where: every agent key signs this (proof of possession, RegisterAgents). */
+export interface RegisterContext {
+  chainId: string;
+  contract: string;
+  /** the connected wallet address that sends RegisterAgents */
+  owner: string;
+}
+
+/**
+ * Keys are generated in the browser; only public keys and each key's
+ * registration signature go on-chain.
+ */
 export function generateAgents(
   draft: AgentDraft,
   count: number,
+  ctx: RegisterContext,
   keygen: () => { privateKeyHex: string; pubkeyHex: string } = generateKey,
 ): { keys: GeneratedAgent[]; msg: ExecuteMsg } {
   if (!Number.isInteger(count) || count < 1 || count > MAX_BATCH) throw new InputError('count', `Create 1 to ${MAX_BATCH} agents at a time`);
@@ -94,10 +108,15 @@ export function generateAgents(
     const k = keygen();
     return { label, agent_pubkey: k.pubkeyHex, private_key: k.privateKeyHex };
   });
-  return { keys, msg: registerAgentsMsg(keys.map((k) => ({ ...draft, label: k.label, pubkey: k.agent_pubkey }))) };
+  return {
+    keys,
+    msg: registerAgentsMsg(
+      keys.map((k) => ({ ...draft, label: k.label, pubkey: k.agent_pubkey, sig: signRegistration(k.private_key, ctx) })),
+    ),
+  };
 }
 
-export function registerAgentsMsg(agents: Array<AgentDraft & { pubkey: string }>): ExecuteMsg {
+export function registerAgentsMsg(agents: Array<AgentDraft & { pubkey: string; sig: string }>): ExecuteMsg {
   if (agents.length < 1 || agents.length > MAX_BATCH) throw new InputError('count', `Register 1 to ${MAX_BATCH} agents per transaction`);
   const seen = new Set<string>();
   const list: NewAgent[] = agents.map((a) => {
@@ -105,12 +124,14 @@ export function registerAgentsMsg(agents: Array<AgentDraft & { pubkey: string }>
     if (!PUBKEY_RE.test(pk)) throw new InputError('pubkey', 'Not a compressed secp256k1 public key');
     if (seen.has(pk)) throw new InputError('pubkey', 'Duplicate public key in batch');
     seen.add(pk);
+    if (!SIG_RE.test(a.sig)) throw new InputError('sig', 'Missing registration signature from the agent key');
     return {
       agent_pubkey: pk,
       label: checkLabel(a.label),
       scopes: parseScopes(a.scopes),
       daily_spend_cap: a.dailyCapUmec,
       expiry: a.expiry,
+      sig: a.sig,
     };
   });
   return { register_agents: { agents: list } };

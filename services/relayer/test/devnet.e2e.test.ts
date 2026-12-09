@@ -14,7 +14,7 @@ import { SigningCosmWasmClient } from '@cosmjs/cosmwasm-stargate';
 import { DirectSecp256k1HdWallet } from '@cosmjs/proto-signing';
 import { GasPrice } from '@cosmjs/stargate';
 import { PentosAgent, PentosError } from '@pentos/agent';
-import { bindPayload, didHash, signPayload, type SpendResponse } from '@pentos/shared';
+import { bindPayload, didHash, signedNewAgent, signPayload, type SpendResponse } from '@pentos/shared';
 import { CosmJsPayChain } from '../src/chain';
 import { loadConfig } from '../src/config';
 import { Relayer } from '../src/relay';
@@ -74,13 +74,14 @@ describe.skipIf(!enabled)('relayer on the devnet', () => {
       contract,
       {
         register_agents: {
-          agents: agents.map((sk, i) => ({
-            agent_pubkey: PentosAgent.fromKey(sk).pubkeyHex,
-            label: `payer-${i}`,
-            scopes: ['pay'],
-            daily_spend_cap: CAP.toString(),
-            expiry: exp,
-          })),
+          agents: agents.map((sk, i) =>
+            signedNewAgent(sk, { chainId: env.PENTOS_CHAIN_ID, contract, owner: human.address }, {
+              label: `payer-${i}`,
+              scopes: ['pay'],
+              daily_spend_cap: CAP.toString(),
+              expiry: exp,
+            }),
+          ),
         },
       },
       1.5,

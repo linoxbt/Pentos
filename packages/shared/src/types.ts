@@ -21,7 +21,10 @@ export interface NewAgent {
   label: string;
   scopes: string[];
   daily_spend_cap: Uint128;
+  /** unix seconds, at most 365 days ahead */
   expiry: number;
+  /** agent key's signature over registerPayload() (proof of possession); use signedNewAgent() */
+  sig: string;
 }
 
 export type ExecuteMsg =
@@ -75,13 +78,19 @@ export type ExecuteMsg =
   | { post_bond: Record<string, never> }
   | { withdraw_bond: { amount: Uint128 } }
   | {
+      /** epoch_secs is fixed at instantiate */
       update_config: {
         attestor_pubkey?: string | null;
-        epoch_secs?: number | null;
+        /** 1..=604800 */
         bind_ttl_max_secs?: number | null;
+        /** 1..=1000 */
         max_agents_per_principal?: number | null;
       };
-    };
+    }
+  | { propose_admin: { new_admin: string } }
+  | { accept_admin: Record<string, never> }
+  /** admin only: free a DID and detach its principal */
+  | { unbind: { did_hash: string } };
 
 export type QueryMsg =
   | { config: Record<string, never> }
@@ -90,6 +99,8 @@ export type QueryMsg =
   | { agent: { agent_pubkey: string } }
   | { agents_of: { owner: string; start_after?: string | null; limit?: number | null } }
   | { spend: { owner: string; day?: number | null } }
+  | { agent_spend: { agent_pubkey: string; day?: number | null } }
+  | { pending_admin: Record<string, never> }
   | { vault: { owner: string } }
   | { service: { service_id: string } }
   | { receipt: { service_id: string; epoch: number } }
@@ -137,6 +148,14 @@ export interface AgentView {
 export interface SpendResponse {
   human_spent: Uint128;
   human_cap: Uint128;
+  day: number;
+}
+
+export interface AgentSpendResponse {
+  agent_pubkey: string;
+  owner: string;
+  spent: Uint128;
+  cap: Uint128;
   day: number;
 }
 
@@ -193,6 +212,9 @@ export const CONTRACT_ERRORS = [
   'ReceiptExists',
   'FutureEpoch',
   'PipeInField',
+  'NonPayable',
+  'EmptyBatch',
+  'InvalidMigration',
 ] as const;
 export type ContractErrorName = (typeof CONTRACT_ERRORS)[number];
 
