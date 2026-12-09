@@ -20,7 +20,7 @@ if (enabled) loadEnv({ path: resolve(__dirname, '../../../.env.devnet') });
 
 describe.skipIf(!enabled)('attestor -> BindPrincipal on the devnet', () => {
   it('binds a principal with a live attestation', async () => {
-    const env = { ...process.env, PENTOS_DID_SOURCE: 'stub', PORT: '0', HOST: '127.0.0.1' };
+    const env = { ...process.env, PENTOS_DID_SOURCE: 'stub', PENTOS_DID_STUB: '1', PORT: '0', HOST: '127.0.0.1' };
     const config = loadConfig(env);
     const app = await buildServer({ config, meid: new StubMeIdSource(), logger: false });
     const url = await app.listen({ host: '127.0.0.1', port: 0 });
