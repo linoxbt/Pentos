@@ -34,6 +34,7 @@ jobs:
       - name: Install the pinned toolchain (rust-toolchain.toml)
         run: rustup show
       - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - name: Build the wasm
         run: RUSTFLAGS='-C link-arg=-s' cargo build --release --lib --target wasm32-unknown-unknown

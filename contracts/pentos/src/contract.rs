@@ -388,7 +388,7 @@ fn load_attached_principal(deps: Deps, owner: &Addr) -> Result<Principal, Contra
 
 fn only_admin(deps: Deps, sender: &Addr) -> Result<Config, ContractError> {
     let cfg = CONFIG.load(deps.storage)?;
-    if &cfg.admin != sender {
+    if cfg.admin != *sender {
         return Err(ContractError::Unauthorized);
     }
     Ok(cfg)
@@ -402,7 +402,7 @@ fn load_service_as_operator(
     let service = SERVICES
         .may_load(deps.storage, service_id)?
         .ok_or(ContractError::ServiceNotFound)?;
-    if &service.operator != sender {
+    if service.operator != *sender {
         return Err(ContractError::Unauthorized);
     }
     Ok(service)
@@ -500,7 +500,7 @@ fn bind_principal(
         // Detached earlier: re-attach to the new DID. The revocation epoch was
         // bumped at detach, so agents from the old binding stay invalid.
         Some(mut p) if p.did_hash.is_empty() => {
-            p.did_hash = did_hash.clone();
+            p.did_hash.clone_from(&did_hash);
             p.attested_until = attested_until;
             p.created_at = env.block.time;
             p
