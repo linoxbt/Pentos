@@ -7,6 +7,8 @@ export interface ServerOptions {
   relayer: Relayer;
   corsOrigins?: string[] | true;
   perIpPerMin?: number;
+  /** reverse-proxy hops to trust for the client IP; 0 (default) ignores X-Forwarded-For */
+  trustProxy?: number;
   logger?: boolean | FastifyBaseLogger | object;
 }
 
@@ -26,7 +28,11 @@ const payBody = {
 
 /** Spec 10: POST /v1/pay and GET /v1/status. The relayer is permissionless and untrusted. */
 export async function buildServer(o: ServerOptions) {
-  const app = Fastify({ logger: o.logger ?? true, bodyLimit: 4096 });
+  // Behind a proxy without trustProxy every request carries the proxy's IP, so the
+  // per-IP limit turns global; trusting every hop makes X-Forwarded-For spoofable.
+  // Trust exactly the configured number of hops (default none).
+  const hops = o.trustProxy ?? 0;
+  const app = Fastify({ logger: o.logger ?? true, bodyLimit: 4096, trustProxy: hops > 0 ? (_addr: string, hop: number) => hop < hops : false });
   o.relayer.attachLogger(app.log);
   await app.register(cors, { origin: o.corsOrigins ?? true });
   await app.register(rateLimit, {
@@ -37,7 +43,11 @@ export async function buildServer(o: ServerOptions) {
   });
 
   app.setErrorHandler((err, _req, reply) => {
-    if (err instanceof RelayError) return reply.code(err.status).send(err.body());
+    if (err instanceof RelayError) {
+      const retry = err.extra.retry_after;
+      if (err.status === 429 && typeof retry === 'number') reply.header('retry-after', String(retry));
+      return reply.code(err.status).send(err.body());
+    }
     const e = err as { validation?: Array<{ instancePath?: string; params?: { missingProperty?: string } }>; statusCode?: number };
     if (e.validation) {
       const v = e.validation[0];

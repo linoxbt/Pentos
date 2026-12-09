@@ -1,4 +1,5 @@
 import { GasPrice } from '@cosmjs/stargate';
+import { DEFAULT_BUDGET, type BudgetLimits } from './budget';
 
 export interface RelayerConfig {
   chainId: string;
@@ -14,12 +15,54 @@ export interface RelayerConfig {
   host: string;
   port: number;
   corsOrigins: string[] | true;
+  /** reverse-proxy hops to trust for the client IP (0 = ignore X-Forwarded-For) */
+  trustProxy: number;
   rateLimit: { perIpPerMin: number; perAgentQueued: number };
+  /** per-principal and per-agent gas budgets (audit S4) */
+  budget: BudgetLimits;
+  /** smallest payment relayed, in base units */
+  minAmount: bigint;
+  /** relay payments to the paying human's own owner address */
+  allowSelfPay: boolean;
   /** warn in the logs below this many base units (spec 10: 1 MEC) */
   alertBelow: bigint;
   /** recommended float (spec 10: 5 MEC), logged at boot */
   keepAbove: bigint;
   txTimeoutMs: number;
+  rpcTimeoutMs: number;
+  balanceCheckMs: number;
+}
+
+/** Parse a CORS origin list. In production an explicit value is required ("*" is allowed when set on purpose). */
+export function parseCors(name: string, env: Record<string, string | undefined>): string[] | true {
+  const raw = env[name]?.trim();
+  if (!raw) {
+    if (env.NODE_ENV === 'production') {
+      throw new Error(`${name} is required when NODE_ENV=production (a comma-separated origin list, or "*" to allow any origin on purpose)`);
+    }
+    return true;
+  }
+  if (raw === '*') return true;
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** Hop count for Fastify's trustProxy: unset, "0", "false" = off; "1", "2", ... = trust that many proxies. */
+export function parseTrustProxy(raw: string | undefined): number {
+  if (raw === undefined || raw === '' || raw === 'false') return 0;
+  const n = raw === 'true' ? 1 : Number(raw);
+  if (!Number.isInteger(n) || n < 0 || n > 10) throw new Error('TRUST_PROXY must be a hop count 0..10');
+  return n;
+}
+
+function int(env: Record<string, string | undefined>, k: string, def: number, min = 0): number {
+  const raw = env[k];
+  if (raw === undefined || raw === '') return def;
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < min) throw new Error(`${k} must be an integer >= ${min}`);
+  return n;
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): RelayerConfig {
@@ -33,7 +76,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const gasPrice = env.PENTOS_GAS_PRICE ?? '0.02umec';
   GasPrice.fromString(gasPrice); // validate
   const one = 10n ** BigInt(decimals);
-  const cors = env.RELAYER_CORS_ORIGINS;
+  const minAmountRaw = env.RELAYER_MIN_AMOUNT ?? '1000';
+  if (!/^[0-9]{1,39}$/.test(minAmountRaw)) throw new Error('RELAYER_MIN_AMOUNT must be a base-unit integer');
   return {
     chainId: env.PENTOS_CHAIN_ID ?? 'mechain_400-1',
     rpc: need('PENTOS_RPC'),
@@ -46,14 +90,26 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     mnemonic: need('RELAYER_MNEMONIC'),
     host: env.HOST ?? '0.0.0.0',
     port: Number(env.PORT ?? 8788),
-    corsOrigins: !cors || cors === '*' ? true : cors.split(',').map((s) => s.trim()),
+    corsOrigins: parseCors('RELAYER_CORS_ORIGINS', env),
+    trustProxy: parseTrustProxy(env.RELAYER_TRUST_PROXY ?? env.TRUST_PROXY),
     rateLimit: {
       // the demo swarm sends 50 pays from one host at once
       perIpPerMin: Number(env.RELAYER_RATE_IP ?? 600),
       perAgentQueued: Number(env.RELAYER_MAX_QUEUED_PER_AGENT ?? 5),
     },
+    budget: {
+      windowMs: int(env, 'RELAYER_BUDGET_WINDOW_SECS', DEFAULT_BUDGET.windowMs / 1000, 1) * 1000,
+      principalMaxTxs: int(env, 'RELAYER_PRINCIPAL_MAX_TXS', DEFAULT_BUDGET.principalMaxTxs, 1),
+      principalMaxGas: int(env, 'RELAYER_PRINCIPAL_MAX_GAS', DEFAULT_BUDGET.principalMaxGas, 1),
+      agentMaxTxs: int(env, 'RELAYER_AGENT_MAX_TXS', DEFAULT_BUDGET.agentMaxTxs, 1),
+      agentMaxGas: int(env, 'RELAYER_AGENT_MAX_GAS', DEFAULT_BUDGET.agentMaxGas, 1),
+    },
+    minAmount: BigInt(minAmountRaw),
+    allowSelfPay: env.RELAYER_ALLOW_SELF_PAY === '1' || env.RELAYER_ALLOW_SELF_PAY === 'true',
     alertBelow: one,
     keepAbove: 5n * one,
-    txTimeoutMs: Number(env.RELAYER_TX_TIMEOUT_MS ?? 30_000),
+    txTimeoutMs: int(env, 'RELAYER_TX_TIMEOUT_MS', 30_000, 1),
+    rpcTimeoutMs: int(env, 'RELAYER_RPC_TIMEOUT_MS', 10_000, 1),
+    balanceCheckMs: int(env, 'RELAYER_BALANCE_CHECK_MS', 60_000, 1_000),
   };
 }

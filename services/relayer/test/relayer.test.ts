@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { PentosAgent, PentosError } from '@pentos/agent';
 import { payPayload, signPayload, generateKey } from '@pentos/shared';
-import { Relayer, RelayError, type PayIntent } from '../src/relay';
+import { Relayer, RelayError, type PayIntent, type RelayerOptions } from '../src/relay';
 import { buildServer } from '../src/server';
 import { FakePayChain } from './fake';
 
@@ -12,8 +12,9 @@ const MERCHANT = 'me18tpd7kaxwc327s0lyretk9hegvduhg8zv26kmx';
 const chains: FakePayChain[] = [];
 afterEach(() => chains.splice(0).forEach((c) => c.stop()));
 
-function setup(opts: { maxQueuedPerAgent?: number } = {}) {
-  const chain = new FakePayChain();
+function setup(opts: Partial<Omit<RelayerOptions, 'chain'>> & { blockMs?: number } = {}) {
+  const { blockMs, ...rest } = opts;
+  const chain = new FakePayChain(blockMs);
   chains.push(chain);
   const relayer = new Relayer({
     chain,
@@ -22,7 +23,7 @@ function setup(opts: { maxQueuedPerAgent?: number } = {}) {
     prefix: 'me',
     gasPrice: '0.02umec',
     txTimeoutMs: 2000,
-    ...opts,
+    ...rest,
   });
   return { chain, relayer };
 }
