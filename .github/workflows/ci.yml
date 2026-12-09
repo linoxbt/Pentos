@@ -32,7 +32,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned toolchain (rust-toolchain.toml)
-        run: rustup show
+        # rustup >= 1.28 no longer installs on `rustup show`; install from rust-toolchain.toml explicitly
+        run: rustup toolchain install && rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
