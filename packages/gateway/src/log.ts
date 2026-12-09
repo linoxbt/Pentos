@@ -29,7 +29,7 @@ export interface JsonLoggerOptions {
 }
 
 function defaultLevel(): LogLevel {
-  const env = typeof process !== 'undefined' ? process.env : {};
+  const env: Record<string, string | undefined> = typeof process !== 'undefined' ? process.env : {};
   const l = env.PENTOS_LOG_LEVEL as LogLevel | undefined;
   if (l && l in LEVELS) return l;
   return env.VITEST ? 'silent' : 'info';
