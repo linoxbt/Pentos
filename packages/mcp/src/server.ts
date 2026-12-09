@@ -32,6 +32,41 @@ const fail = (message: string, data: Record<string, unknown> = {}): ToolResult =
 const RESERVED = /^(x-pentos-|host$|content-length$)/i;
 const SHOWN_HEADERS = /^(content-type|retry-after|location|x-pentos-)/i;
 
+const num = (v: string | null) => (v && /^\d+$/.test(v) ? Number(v) : undefined);
+
+/**
+ * Read at most `limit` bytes of a response body, then cancel the stream, so a
+ * huge or endless body never sits in memory (or hangs the tool).
+ */
+export async function readCapped(res: Response, limit: number): Promise<{ bytes: Uint8Array; truncated: boolean }> {
+  if (!res.body) return { bytes: new Uint8Array(), truncated: false };
+  const reader = res.body.getReader();
+  const out = new Uint8Array(limit);
+  let n = 0;
+  let truncated = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const take = Math.min(value.length, limit - n);
+      out.set(value.subarray(0, take), n);
+      n += take;
+      if (take < value.length || n >= limit) {
+        // one more chunk tells "exactly at the limit" from "more than the limit"
+        if (take < value.length) truncated = true;
+        else {
+          const next = await reader.read();
+          truncated = !next.done && (next.value?.length ?? 0) > 0;
+        }
+        break;
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  return { bytes: out.slice(0, n), truncated };
+}
+
 /**
  * Spec 13: the model calls tools; this server holds the key and signs. There are
  * deliberately no register, revoke, update or withdraw tools: those need the
@@ -146,18 +181,25 @@ export function createPentosMcpServer(o: PentosMcpOptions): McpServer {
       res.headers.forEach((v, k) => {
         if (SHOWN_HEADERS.test(k)) shown[k] = v;
       });
-      const buf = new Uint8Array(await res.arrayBuffer());
-      const truncated = buf.length > BODY_LIMIT;
-      const slice = truncated ? buf.slice(0, BODY_LIMIT) : buf;
+      let slice: Uint8Array;
+      let truncated: boolean;
+      try {
+        ({ bytes: slice, truncated } = await readCapped(res, BODY_LIMIT));
+      } catch (e) {
+        return fail(`reading the response failed: ${(e as Error).message.slice(0, 300)}`, { status: res.status });
+      }
       const type = res.headers.get('content-type') ?? '';
       const textual = !type || /text|json|xml|javascript|x-www-form-urlencoded/i.test(type);
+      const length = num(res.headers.get('content-length'));
       return ok({
         status: res.status,
         headers: shown,
         body: textual ? new TextDecoder().decode(slice) : Buffer.from(slice).toString('base64'),
         body_encoding: textual ? 'utf8' : 'base64',
         truncated,
-        bytes: buf.length,
+        // bytes read; the full size is only known from content-length (we stop reading at the cap)
+        bytes: slice.length,
+        ...(length !== undefined ? { content_length: length } : {}),
       });
     },
   );

@@ -199,29 +199,28 @@ importers:
         version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)
 
   packages/mcp:
-    dependencies:
+    devDependencies:
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@4.6.7)
       '@pentos/agent':
         specifier: workspace:*
         version: link:../agent
-      '@pentos/shared':
-        specifier: workspace:*
-        version: link:../shared
-      dotenv:
-        specifier: ^16.6.1
-        version: 16.6.1
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-    devDependencies:
       '@pentos/gateway':
         specifier: workspace:*
         version: link:../gateway
+      '@pentos/shared':
+        specifier: workspace:*
+        version: link:../shared
       '@types/node':
         specifier: ^22.20.7
         version: 22.20.7
+      dotenv:
+        specifier: ^16.6.1
+        version: 16.6.1
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -231,6 +230,9 @@ importers:
       vitest:
         specifier: ^3.2.7
         version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   packages/shared:
     dependencies:
