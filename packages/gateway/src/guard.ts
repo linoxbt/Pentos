@@ -9,6 +9,7 @@ import {
   type GatewayError,
   type GatewayErrorCode,
   type Policy,
+  type ServiceView,
 } from '@pentos/shared';
 import {
   compileRoutes,
@@ -20,22 +21,28 @@ import {
   PolicyHashMismatchError,
   type CompiledRoute,
 } from './policy';
-import { createStore, type PentosStore, type StoreConfig } from './store';
-import { CosmWasmChainReader, RegistryCache, RegistryUnavailableError, type ChainReader } from './registry';
+import { createStore, type PentosStore, type QuotaArgs, type StoreConfig } from './store';
+import { CosmWasmChainReader, RegistryCache, RegistryUnavailableError, withTimeout, type ChainReader, type CachedAgentView } from './registry';
 import { CometEventSource, RegistryWatcher, type EventSource } from './watcher';
-import { buildReceipt, proofFor, type ReceiptLeaf, type UsageProof } from './receipts';
+import { buildReceipt, proofFor, type BuiltReceipt, type ReceiptLeaf, type UsageProof } from './receipts';
 import { CosmWasmChainWriter, type ChainWriter, type OperatorConfig } from './operator';
+import { jsonLogger, requestIdFrom, silentLogger, type Logger } from './log';
 import canonicalize from 'canonicalize';
 import { sha256Hex } from '@pentos/shared';
+
+export type { Logger };
 
 export const QUOTA_PROBE_PATH = '/pentos/v1/quota';
 export const DISCOVERY_PATH = '/.well-known/pentos.json';
 export const ERROR_HEADER = 'X-Pentos-Error';
+export const REQUEST_ID_HEADER = 'x-request-id';
 export const PROOF_PATH = /^\/pentos\/v1\/proof\/(\d{1,12})\/([0-9a-f]{64})$/;
 /** GET: a human's units used in the current per_human window (console Usage screen). */
 export const HUMAN_USAGE_PATH = /^\/pentos\/v1\/human\/([0-9a-f]{64})$/;
 /** Public reads are open to any origin (the console runs elsewhere). */
 export const PUBLIC_HEADERS: Record<string, string> = { 'access-control-allow-origin': '*' };
+/** Default cap on a request body read before authentication: 1 MiB. */
+export const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
 
 export function isPublicPath(path: string): boolean {
   return path === DISCOVERY_PATH || PROOF_PATH.test(path) || HUMAN_USAGE_PATH.test(path);
@@ -66,6 +73,8 @@ export interface PentosContext {
   reputation: number | null;
   route: string;
   cost: number;
+  /** the request id (from x-request-id or generated), echoed in the response */
+  requestId?: string;
 }
 
 export interface GuardRequest {
@@ -82,10 +91,25 @@ export type GuardOutcome =
   | { kind: 'next'; ctx: PentosContext; headers: Record<string, string> }
   | { kind: 'respond'; status: number; headers: Record<string, string>; body: GatewayError | null };
 
-export interface Logger {
-  info(obj: object, msg?: string): void;
-  warn(obj: object, msg?: string): void;
-  error(obj: object, msg?: string): void;
+export interface PublicResponse {
+  status: number;
+  body: unknown;
+  /** CORS and cache headers for this response */
+  headers?: Record<string, string>;
+}
+
+type ComponentState = 'off' | 'starting' | 'ok' | 'error';
+
+export interface GuardHealth {
+  /** false whenever the guard is failing closed or a background worker is broken */
+  ok: boolean;
+  /** true when requests can be served (boot done, policy matches, registry healthy) */
+  serving: boolean;
+  boot: { state: 'idle' | 'booting' | 'ok' | 'failed'; error?: string; failures: number; retryAt?: number };
+  policy: { state: 'unchecked' | 'ok' | 'mismatch'; local: string; onChain?: string; error?: string };
+  watcher: ReturnType<RegistryWatcher['status']> | null;
+  operator: { state: ComponentState; address?: string; error?: string };
+  receipts: { state: ComponentState; lastPosted?: number; lastRunAt?: number; error?: string };
 }
 
 export interface GuardOptions {
@@ -101,8 +125,10 @@ export interface GuardOptions {
   /**
    * Epoch receipts (spec 11.6). epochSecs must equal the contract's epoch_secs.
    * With an operator, a timer posts each closed epoch unless auto is false.
+   * An epoch is posted graceSecs (default 30) after it closes, so requests that
+   * straddled the boundary are counted; only one instance posts (store lock).
    */
-  receipts?: { epochSecs: number; auto?: boolean; checkEverySecs?: number };
+  receipts?: { epochSecs: number; auto?: boolean; checkEverySecs?: number; graceSecs?: number; lockTtlSecs?: number };
   /** operator key for SubmitReceipt and Report, or a ChainWriter */
   operator?: OperatorConfig | ChainWriter;
   /**
@@ -110,27 +136,46 @@ export interface GuardOptions {
    * Defaults to a CometBFT subscription on chain.ws when set.
    */
   watch?: EventSource | false;
-  watchOptions?: { pollMs?: number; activeWindowMs?: number; failClosedMs?: number };
+  watchOptions?: { pollMs?: number; activeWindowMs?: number; failClosedMs?: number; maxPollAgents?: number; pollConcurrency?: number };
   /**
    * Reports (spec 11.7). By default a report fires when one agent gets
-   * scope_denied 3 times within 60 s (needs an operator), once per agent per cooldown.
+   * scope_denied 3 times within 60 s (needs an operator), once per agent per
+   * cooldown. Counters, the last `evidenceLines` request lines and the cooldown
+   * live in the store, so they are shared by every instance.
    */
   reports?: {
     scopeDenied?: { count: number; windowSecs: number } | false;
     cooldownSecs?: number;
+    /** request log lines kept per agent as evidence, default 10 */
+    evidenceLines?: number;
     /** also hand the evidence to your own storage */
     onEvidence?: (evidenceHash: string, json: string) => void | Promise<void>;
     /** called after an automatic report lands on-chain */
     onReport?: (r: { agent: string; reason: string; txHash: string; id: number; counted: boolean; evidenceHash: string }) => void;
   };
+  /** accepted clock difference |now - ts|, default 60 s */
   freshnessSecs?: number;
+  /** clock skew allowed between gateway instances when sizing the replay TTL, default 5 s */
+  skewSecs?: number;
+  /** nonce lifetime; must be >= 2 x freshnessSecs + 1, default 2 x freshness + skew + 1 */
   replayTtlSecs?: number;
   /** how long the usage hash is kept for receipts, default 7 days */
   usageTtlSecs?: number;
+  /** overall time budget for the registry step of one request, default 8000 ms (then 503) */
+  registryBudgetMs?: number;
+  /** cap on a request body the adapters read before auth, default 1 MiB (413 above) */
+  maxBodyBytes?: number;
+  /**
+   * Serve GET /pentos/v1/human/{did_hash} without a signature (the console's
+   * Usage screen). It is a public, pseudonymous read: anyone who knows a
+   * did_hash can see that human's units used in the current window. Default true.
+   */
+  publicHumanUsage?: boolean;
   docsUrl?: string;
   /** milliseconds clock, for tests */
   now?: () => number;
-  logger?: Logger;
+  /** a pino instance or anything with info/warn/error(obj, msg); false to silence. Default: JSON lines (see jsonLogger). */
+  logger?: Logger | false;
   /**
    * Skip the boot check against the on-chain policy hash. Only for unit tests:
    * production MUST refuse to start on mismatch (spec 11.3).
@@ -144,14 +189,21 @@ const HEX = (n: number) => new RegExp(`^[0-9a-f]{${n}}$`);
 const PUBKEY = /^0[23][0-9a-f]{64}$/;
 const NONCE = HEX(32);
 const SIG = HEX(128);
+const DAY = 86400;
 
-const silent: Logger = { info() {}, warn() {}, error() {} };
+/** What settle() needs to undo a charge. */
+interface Charge {
+  args: QuotaArgs;
+  epoch: number;
+}
 
 export class PentosGuard {
   readonly serviceId: string;
   readonly policy: Policy;
   readonly policyHash: string;
   readonly registry: RegistryCache;
+  /** body cap the adapters enforce before auth */
+  readonly maxBodyBytes: number;
   private readonly routes: CompiledRoute[];
   private readonly now: () => number;
   private readonly log: Logger;
@@ -159,18 +211,33 @@ export class PentosGuard {
   private readonly replayTtl: number;
   private readonly usageTtl: number;
   private readonly epochSecs: number;
+  private readonly receiptGrace: number;
+  private readonly registryBudget: number;
   private readonly docsUrl: string;
   private store?: PentosStore;
   private gatewayPubkey = '';
-  private booted?: Promise<void>;
+  private service?: ServiceView;
   readonly watcher?: RegistryWatcher;
   private writer?: ChainWriter;
   private receiptTimer?: ReturnType<typeof setInterval>;
-  private lastPosted = -1;
-  private readonly denials = new Map<string, number[]>();
-  private readonly reportedAt = new Map<string, number>();
+  private writerRetry?: ReturnType<typeof setTimeout>;
+  private receiptRunning = false;
+  private bgStarted = false;
+  private closed = false;
   /** background report/receipt promises, awaited by flush() (tests, shutdown) */
   private readonly pending = new Set<Promise<unknown>>();
+  private readonly charges = new WeakMap<PentosContext, Charge>();
+
+  // boot (B7): a failed boot is retried with backoff instead of cached forever
+  private booted?: Promise<void>;
+  private bootState: GuardHealth['boot']['state'] = 'idle';
+  private bootError?: string;
+  private bootFailures = 0;
+  private bootRetryAt = 0;
+
+  private policyState: GuardHealth['policy'] = { state: 'unchecked', local: '' };
+  private operatorState: GuardHealth['operator'] = { state: 'off' };
+  private receiptState: GuardHealth['receipts'] = { state: 'off' };
 
   constructor(private readonly opts: GuardOptions) {
     this.policy = validatePolicy(opts.policy);
@@ -179,13 +246,23 @@ export class PentosGuard {
       throw new Error(`serviceId "${this.serviceId}" != policy.service_id "${this.policy.service_id}"`);
     }
     this.policyHash = policyHash(this.policy);
+    this.policyState = { state: 'unchecked', local: this.policyHash };
     this.routes = compileRoutes(this.policy);
     this.now = opts.now ?? Date.now;
-    this.log = opts.logger ?? silent;
+    this.log = opts.logger === false ? silentLogger : (opts.logger ?? jsonLogger());
     this.freshness = opts.freshnessSecs ?? 60;
-    this.replayTtl = opts.replayTtlSecs ?? 120;
-    this.usageTtl = opts.usageTtlSecs ?? 7 * 86400;
+    const skew = opts.skewSecs ?? 5;
+    this.replayTtl = opts.replayTtlSecs ?? 2 * this.freshness + skew + 1;
+    // A ts is accepted from now-F to now+F, so the same signed request stays
+    // replayable for 2F seconds: the nonce must outlive that span.
+    if (!(this.replayTtl >= 2 * this.freshness + 1)) {
+      throw new Error(`replayTtlSecs (${this.replayTtl}) must be >= 2 x freshnessSecs + 1 (${2 * this.freshness + 1})`);
+    }
+    this.usageTtl = opts.usageTtlSecs ?? 7 * DAY;
     this.epochSecs = opts.receipts?.epochSecs ?? 600;
+    this.receiptGrace = opts.receipts?.graceSecs ?? 30;
+    this.registryBudget = opts.registryBudgetMs ?? 8000;
+    this.maxBodyBytes = opts.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
     this.docsUrl = opts.docsUrl ?? 'https://github.com/linoxbt/pentos/blob/main/docs/ERRORS.md';
     this.gatewayPubkey = opts.gatewayPubkey ?? '';
     if (opts.registry instanceof RegistryCache) this.registry = opts.registry;
@@ -206,61 +283,144 @@ export class PentosGuard {
         contract: opts.contract,
         now: this.now,
         log: this.log,
+        onPolicyUpdate: (sid, hash) => this.onPolicyUpdate(sid, hash),
+        onPoll: opts.unsafeSkipBootCheck ? undefined : () => this.recheckPolicy(),
         ...opts.watchOptions,
       });
     }
   }
 
+  // ------------------------------------------------------------ boot and health
+
   /**
    * Connect the store and compare the local policy hash with Service.policy_hash
    * on-chain. Rejects with PolicyHashMismatchError on mismatch: callers must not
-   * serve traffic then. Idempotent.
+   * serve traffic then. A failed boot is retried by the next call after a
+   * backoff (1 s doubling to 30 s); calls inside the backoff get the same
+   * rejection. Idempotent once it succeeds.
    */
   ready(): Promise<void> {
-    this.booted ??= (async () => {
-      this.store = await createStore(this.opts.redis);
-      if (this.opts.unsafeSkipBootCheck) {
-        this.log.warn({ service: this.serviceId }, 'pentos boot check skipped (tests only)');
-        return;
-      }
-      const svc = await this.registry.reader.service(this.serviceId);
-      if (!svc) throw new Error(`service "${this.serviceId}" is not registered on-chain (RegisterService first)`);
-      if (svc.policy_hash !== this.policyHash) {
-        throw new PolicyHashMismatchError(this.policyHash, svc.policy_hash, this.serviceId);
-      }
-      this.gatewayPubkey = svc.gateway_pubkey;
-      this.log.info({ service: this.serviceId, policy_hash: this.policyHash }, 'pentos policy matches chain');
-      if (this.opts.receipts && this.registry.reader.config) {
-        const cfg = await this.registry.reader.config();
-        if (cfg.epoch_secs !== this.epochSecs) {
-          throw new Error(`receipts.epochSecs ${this.epochSecs} != contract epoch_secs ${cfg.epoch_secs}`);
-        }
-      }
-    })().then(() =>
-      this.startBackground().catch((e: Error) => this.log.error({ err: e.message }, 'pentos operator/watcher failed to start')),
+    if (this.booted && (this.bootState !== 'failed' || this.now() < this.bootRetryAt)) return this.booted;
+    this.bootState = 'booting';
+    this.booted = this.boot().then(
+      () => {
+        this.bootState = 'ok';
+        this.bootError = undefined;
+        this.bootFailures = 0;
+        this.startBackground();
+      },
+      (e: Error) => {
+        this.bootState = 'failed';
+        this.bootError = e.message;
+        this.bootFailures++;
+        this.bootRetryAt = this.now() + Math.min(30_000, 1000 * 2 ** (this.bootFailures - 1));
+        this.log.error({ err: e.message, failures: this.bootFailures, retry_in_ms: this.bootRetryAt - this.now() }, 'pentos boot failed');
+        throw e;
+      },
     );
     return this.booted;
   }
 
-  private async startBackground() {
-    this.watcher?.start();
-    const op = this.opts.operator;
-    if (op) {
-      if (typeof (op as ChainWriter).submitReceipt === 'function') this.writer = op as ChainWriter;
+  private async boot(): Promise<void> {
+    this.store ??= await createStore(this.opts.redis);
+    if (this.opts.unsafeSkipBootCheck) {
+      this.log.warn({ service: this.serviceId }, 'pentos boot check skipped (tests only)');
+      return;
+    }
+    const svc = await withTimeout(this.registry.reader.service(this.serviceId), this.registryBudget, 'service query');
+    if (!svc) throw new Error(`service "${this.serviceId}" is not registered on-chain (RegisterService first)`);
+    if (svc.policy_hash !== this.policyHash) {
+      this.policyState = { state: 'mismatch', local: this.policyHash, onChain: svc.policy_hash };
+      throw new PolicyHashMismatchError(this.policyHash, svc.policy_hash, this.serviceId);
+    }
+    this.service = svc;
+    this.policyState = { state: 'ok', local: this.policyHash, onChain: svc.policy_hash };
+    this.gatewayPubkey = svc.gateway_pubkey;
+    this.log.info({ service: this.serviceId, policy_hash: this.policyHash }, 'pentos policy matches chain');
+    if (this.opts.receipts && this.registry.reader.config) {
+      const cfg = await withTimeout(this.registry.reader.config(), this.registryBudget, 'config query');
+      if (cfg.epoch_secs !== this.epochSecs) {
+        throw new Error(`receipts.epochSecs ${this.epochSecs} != contract epoch_secs ${cfg.epoch_secs}`);
+      }
+    }
+  }
+
+  /** Per-component state: boot, policy, watcher, operator, receipts. */
+  health(): GuardHealth {
+    const watcher = this.watcher?.status() ?? null;
+    const serving = this.bootState === 'ok' && this.policyState.state !== 'mismatch' && (watcher?.healthy ?? true);
+    const broken = (s: ComponentState) => s === 'error';
+    return {
+      ok: serving && !broken(this.operatorState.state) && !broken(this.receiptState.state) && (watcher ? watcher.websocket || watcher.healthy : true),
+      serving,
+      boot: {
+        state: this.bootState,
+        failures: this.bootFailures,
+        ...(this.bootError ? { error: this.bootError } : {}),
+        ...(this.bootState === 'failed' ? { retryAt: this.bootRetryAt } : {}),
+      },
+      policy: { ...this.policyState },
+      watcher,
+      operator: { ...this.operatorState },
+      receipts: { ...this.receiptState },
+    };
+  }
+
+  /** Start the watcher and the operator (receipts, reports). Errors land in health() and are retried. */
+  private startBackground() {
+    if (this.bgStarted || this.closed) return;
+    this.bgStarted = true;
+    try {
+      this.watcher?.start();
+    } catch (e) {
+      this.log.error({ err: (e as Error).message }, 'pentos watcher failed to start');
+    }
+    if (this.opts.operator) void this.startWriter(0);
+  }
+
+  private async startWriter(attempt: number): Promise<void> {
+    if (this.closed) return;
+    const op = this.opts.operator!;
+    this.operatorState = { state: 'starting' };
+    let writer: ChainWriter;
+    try {
+      if (typeof (op as ChainWriter).submitReceipt === 'function') writer = op as ChainWriter;
       else {
         if (!this.opts.chain?.rpc || !this.opts.contract) throw new Error('operator needs chain.rpc and contract');
-        this.writer = await CosmWasmChainWriter.connect({ ...(op as OperatorConfig), rpc: this.opts.chain.rpc, contract: this.opts.contract });
+        writer = await withTimeout(
+          CosmWasmChainWriter.connect({ ...(op as OperatorConfig), rpc: this.opts.chain.rpc, contract: this.opts.contract }),
+          30_000,
+          'operator connect',
+        );
       }
-      if (this.opts.receipts && this.opts.receipts.auto !== false) {
-        const every = (this.opts.receipts.checkEverySecs ?? 5) * 1000;
-        this.receiptTimer = setInterval(() => this.track(this.postClosedEpochs()), every);
-      }
+    } catch (e) {
+      const delay = Math.min(60_000, 1000 * 2 ** attempt);
+      this.operatorState = { state: 'error', error: (e as Error).message };
+      this.log.error({ err: (e as Error).message, retry_in_ms: delay }, 'pentos operator failed to start');
+      if (!this.closed) this.writerRetry = setTimeout(() => void this.startWriter(attempt + 1), delay);
+      return;
+    }
+    // receipts and reports are Unauthorized unless the key is Service.operator
+    if (this.service && this.service.operator !== writer.address) {
+      const error = `operator address ${writer.address} is not Service.operator ${this.service.operator}: receipts and reports disabled`;
+      this.operatorState = { state: 'error', address: writer.address, error };
+      this.log.error({ service: this.serviceId }, error);
+      return;
+    }
+    this.writer = writer;
+    this.operatorState = { state: 'ok', address: writer.address };
+    if (this.opts.receipts && this.opts.receipts.auto !== false) {
+      this.receiptState = { state: 'ok' };
+      const every = (this.opts.receipts.checkEverySecs ?? 5) * 1000;
+      this.receiptTimer = setInterval(() => {
+        if (!this.receiptRunning) void this.track(this.postClosedEpochs());
+      }, every);
     }
   }
 
   private track<T>(p: Promise<T>): Promise<T> {
     const q = p.catch((e: Error) => {
-      this.log.error({ err: e.message }, 'pentos background task failed');
+      this.log.error({ err: e?.message ?? String(e) }, 'pentos background task failed');
     });
     this.pending.add(q);
     void q.finally(() => this.pending.delete(q));
@@ -269,15 +429,49 @@ export class PentosGuard {
 
   /** Wait for background reports and receipts started so far. */
   async flush(): Promise<void> {
-    await Promise.all([...this.pending]);
+    while (this.pending.size) await Promise.all([...this.pending]);
   }
 
   /** Stop the websocket, timers and the store connection. */
   async close(): Promise<void> {
+    this.closed = true;
     this.watcher?.stop();
     clearInterval(this.receiptTimer);
+    clearTimeout(this.writerRetry);
     await this.flush();
     await this.store?.close?.();
+  }
+
+  // ------------------------------------------------------------ policy updates
+
+  private onPolicyUpdate(serviceId: string, hash: string | undefined) {
+    if (serviceId !== this.serviceId) return;
+    if (hash) this.setPolicyOnChain(hash);
+    if (!this.opts.unsafeSkipBootCheck) void this.track(this.recheckPolicy());
+  }
+
+  private setPolicyOnChain(onChain: string) {
+    const was = this.policyState.state;
+    if (onChain === this.policyHash) {
+      this.policyState = { state: 'ok', local: this.policyHash, onChain };
+      if (was === 'mismatch') this.log.warn({ service: this.serviceId, policy_hash: onChain }, 'pentos policy matches chain again, serving');
+    } else {
+      this.policyState = { state: 'mismatch', local: this.policyHash, onChain };
+      if (was !== 'mismatch') {
+        this.log.error(
+          { service: this.serviceId, local: this.policyHash, on_chain: onChain },
+          'pentos policy changed on-chain and no longer matches: failing closed (503) until it matches again',
+        );
+      }
+    }
+  }
+
+  /** Re-read Service.policy_hash (policy_update events and every poll). */
+  private async recheckPolicy(): Promise<void> {
+    const svc = await withTimeout(this.registry.reader.service(this.serviceId), this.registryBudget, 'service query');
+    if (!svc) throw new Error(`service "${this.serviceId}" is no longer registered`);
+    this.service = svc;
+    this.setPolicyOnChain(svc.policy_hash);
   }
 
   // ------------------------------------------------------------ receipts (11.6)
@@ -285,46 +479,119 @@ export class PentosGuard {
   private leavesKey(epoch: number) {
     return `pentos:l:${this.serviceId}:${epoch}`;
   }
+  private snapshotKey(epoch: number) {
+    return `pentos:ls:${this.serviceId}:${epoch}`;
+  }
+  private get lastKey() {
+    return `pentos:r:${this.serviceId}:last`;
+  }
 
-  /** Post receipts for epochs that have closed since the last one posted. */
-  async postClosedEpochs(): Promise<void> {
-    const closed = this.currentEpoch() - 1;
-    if (this.lastPosted < 0) {
-      const v = await this.store!.get(`pentos:r:${this.serviceId}:last`);
-      this.lastPosted = v ? Number(v) : closed - 1;
-    }
-    for (let e = Math.max(this.lastPosted + 1, closed - 5); e <= closed; e++) {
-      await this.postReceipt(e);
-      this.lastPosted = e;
-      await this.store!.put(`pentos:r:${this.serviceId}:last`, String(e), 30 * 86400);
-    }
+  /** Latest epoch that closed at least graceSecs ago. */
+  private postableEpoch(): number {
+    return Math.floor((this.now() / 1000 - this.receiptGrace) / this.epochSecs) - 1;
   }
 
   /**
-   * Build the epoch's Merkle tree, store the leaves for proofs (30 days) and post
-   * SubmitReceipt. Returns null for an epoch with no usage (skipped).
+   * Post receipts for every epoch that closed (plus the grace delay) since the
+   * last one posted, oldest first, as far back as usage is kept. Overlapping
+   * calls are skipped, and a lock in the store lets only one instance post.
    */
-  async postReceipt(epoch: number): Promise<{ root: string; totalUnits: number; humans: number; txHash?: string } | null> {
+  async postClosedEpochs(): Promise<void> {
+    if (this.receiptRunning) return;
+    this.receiptRunning = true;
+    try {
+      await this.ready();
+      const store = this.store!;
+      const lockKey = `pentos:rlock:${this.serviceId}`;
+      const token = globalThis.crypto.randomUUID();
+      const ttl = this.opts.receipts?.lockTtlSecs ?? 120;
+      const mine = store.claim ? await store.claim(lockKey, token, ttl) : await store.claimNonce(lockKey, ttl);
+      if (!mine) return; // another instance is posting
+      try {
+        await this.postEpochs(store);
+        this.receiptState = { ...this.receiptState, state: 'ok', lastRunAt: this.now(), error: undefined };
+      } catch (e) {
+        this.receiptState = { ...this.receiptState, state: 'error', lastRunAt: this.now(), error: (e as Error).message };
+        throw e;
+      } finally {
+        await store.release?.(lockKey, token);
+      }
+    } finally {
+      this.receiptRunning = false;
+    }
+  }
+
+  private async postEpochs(store: PentosStore): Promise<void> {
+    const closed = this.postableEpoch();
+    const oldest = closed - Math.floor(this.usageTtl / this.epochSecs) + 1; // usage before this has expired
+    const raw = await store.get(this.lastKey);
+    const last = raw === null ? null : Number(raw);
+    // first run ever (no marker): look back one day, not the whole usage TTL, to bound store reads
+    let from = last === null ? Math.max(oldest, closed - Math.ceil(DAY / this.epochSecs) + 1) : last + 1;
+    if (from < oldest) {
+      this.log.error(
+        { service: this.serviceId, from_epoch: from, to_epoch: oldest - 1 },
+        'pentos receipts: epochs were never posted and their usage has expired (gap)',
+      );
+      from = oldest;
+    }
+    for (let e = Math.max(from, 0); e <= closed; e++) {
+      await this.postReceipt(e); // throws on failure: retried from this epoch next run
+      await store.put(this.lastKey, String(e), Math.max(30 * DAY, this.usageTtl * 2));
+      this.receiptState = { ...this.receiptState, lastPosted: e };
+    }
+  }
+
+  /** The epoch's usage, snapshotted once so retries post exactly the same leaves. */
+  private async snapshot(epoch: number): Promise<BuiltReceipt | null> {
+    const store = this.store!;
+    const snap = await store.get(this.snapshotKey(epoch));
+    if (snap !== null) return buildReceipt(JSON.parse(snap) as Record<string, string>);
+    const usage = await store.hgetall(`pentos:u:${this.serviceId}:${epoch}`);
+    const built = buildReceipt(usage);
+    if (built) await store.put(this.snapshotKey(epoch), JSON.stringify(usage), 30 * DAY);
+    return built;
+  }
+
+  /**
+   * Snapshot the epoch's usage, post SubmitReceipt and, only once the chain has
+   * the same root, store the leaves for proofs (30 days). Returns null for an
+   * epoch with no usage (skipped). On ReceiptExists the on-chain root is
+   * compared with the local one: local leaves are kept only if they match.
+   */
+  async postReceipt(
+    epoch: number,
+  ): Promise<{ root: string; totalUnits: number; humans: number; txHash?: string; exists?: boolean; mismatch?: boolean } | null> {
     await this.ready();
     if (!this.writer) throw new Error('postReceipt needs an operator');
-    const built = buildReceipt(await this.store!.hgetall(`pentos:u:${this.serviceId}:${epoch}`));
+    const built = await this.snapshot(epoch);
     if (!built) return null;
-    await this.store!.put(this.leavesKey(epoch), JSON.stringify(built.leaves), 30 * 86400);
     const { root, totalUnits, humans } = built;
+    const keepLeaves = () => this.store!.put(this.leavesKey(epoch), JSON.stringify(built.leaves), 30 * DAY);
+    let txHash: string;
     try {
-      const { txHash } = await this.writer.submitReceipt({
-        service_id: this.serviceId,
-        epoch,
-        merkle_root: root,
-        total_units: totalUnits,
-        humans,
-      });
-      this.log.info({ epoch, root, totalUnits, humans, txHash }, 'pentos receipt posted');
-      return { root, totalUnits, humans, txHash };
+      ({ txHash } = await this.writer.submitReceipt({ service_id: this.serviceId, epoch, merkle_root: root, total_units: totalUnits, humans }));
     } catch (e) {
-      if (/ReceiptExists/.test(String((e as Error).message))) return { root, totalUnits, humans };
-      throw e;
+      if (!/ReceiptExists/.test(String((e as Error).message))) throw e;
+      const onChain = this.registry.reader.receipt ? await this.registry.reader.receipt(this.serviceId, epoch) : undefined;
+      if (onChain && onChain.merkle_root === root) {
+        if ((await this.store!.get(this.leavesKey(epoch))) === null) await keepLeaves();
+        this.log.info({ epoch, root }, 'pentos receipt already posted with the same root');
+        return { root, totalUnits, humans, exists: true };
+      }
+      if (onChain === undefined && (await this.store!.get(this.leavesKey(epoch))) !== null) {
+        // cannot read receipts back; leaves stored after an earlier confirmed submit stand
+        return { root, totalUnits, humans, exists: true };
+      }
+      this.log.error(
+        { epoch, local_root: root, on_chain_root: onChain?.merkle_root ?? null },
+        'pentos receipt already exists with a different (or unverifiable) root: local leaves NOT stored, proofs for this epoch unavailable',
+      );
+      return { root, totalUnits, humans, exists: true, mismatch: true };
     }
+    await keepLeaves();
+    this.log.info({ epoch, root, totalUnits, humans, txHash }, 'pentos receipt posted');
+    return { root, totalUnits, humans, txHash };
   }
 
   /** GET /pentos/v1/proof/{epoch}/{did_hash} body, or null. */
@@ -353,7 +620,7 @@ export class PentosGuard {
       evidence: r.evidence,
     })!;
     const evidenceHash = sha256Hex(json);
-    await this.store!.put(`pentos:e:${this.serviceId}:${evidenceHash}`, json, 90 * 86400);
+    await this.store!.put(`pentos:e:${this.serviceId}:${evidenceHash}`, json, 90 * DAY);
     await this.opts.reports?.onEvidence?.(evidenceHash, json);
     const res = await this.writer.report({ service_id: this.serviceId, agent_pubkey: r.agent.toLowerCase(), evidence_hash: evidenceHash });
     this.log.warn({ agent: r.agent.slice(0, 16), reason: r.reason, ...res }, 'pentos report submitted');
@@ -366,47 +633,68 @@ export class PentosGuard {
     return this.store!.get(`pentos:e:${this.serviceId}:${hash}`);
   }
 
-  private noteScopeDenied(agent: string, line: object) {
+  /**
+   * Count a scope_denied in the store (shared by every instance), keep the
+   * last N request lines, and report once the rule trips. The cooldown is a
+   * SET NX EX, so only one instance reports per agent per cooldown. The
+   * counter is read-modify-write: concurrent denials on different instances
+   * can undercount by a few, never overcount.
+   */
+  private async noteScopeDenied(agent: string, line: Record<string, unknown>): Promise<void> {
     const rule = this.opts.reports?.scopeDenied ?? { count: 3, windowSecs: 60 };
     if (!rule || !this.writer) return;
+    const store = this.store!;
+    const keep = Math.max(this.opts.reports?.evidenceLines ?? 10, rule.count);
+    const key = `pentos:d:${this.serviceId}:${agent}`;
     const t = this.now();
-    const hits = (this.denials.get(agent) ?? []).filter((x) => t - x < rule.windowSecs * 1000);
-    hits.push(t);
-    this.denials.set(agent, hits);
-    if (hits.length < rule.count) return;
-    const cooldown = (this.opts.reports?.cooldownSecs ?? 600) * 1000;
-    if (t - (this.reportedAt.get(agent) ?? -Infinity) < cooldown) return;
-    this.reportedAt.set(agent, t);
-    this.denials.delete(agent);
-    this.track(
-      this.report({
-        agent,
-        reason: 'scope_denied',
-        evidence: { rule: `${rule.count} scope_denied in ${rule.windowSecs}s`, times: hits.map((h) => Math.floor(h / 1000)), last: line },
-      }).then((r) => this.opts.reports?.onReport?.({ agent, reason: 'scope_denied', ...r })),
-    );
+    const prev = JSON.parse((await store.get(key)) ?? '{"lines":[]}') as { lines: Array<Record<string, unknown> & { at: number }> };
+    const lines = [...prev.lines.filter((l) => t - l.at < rule.windowSecs * 1000), { ...line, at: t }].slice(-keep);
+    await store.put(key, JSON.stringify({ lines }), rule.windowSecs + 60);
+    if (lines.length < rule.count) return;
+    const cooldown = this.opts.reports?.cooldownSecs ?? 600;
+    if (!(await store.claimNonce(`pentos:dc:${this.serviceId}:${agent}`, cooldown))) return;
+    await store.put(key, JSON.stringify({ lines: [] }), 1);
+    const r = await this.report({
+      agent,
+      reason: 'scope_denied',
+      evidence: {
+        rule: `${rule.count} scope_denied in ${rule.windowSecs}s`,
+        times: lines.map((l) => Math.floor(l.at / 1000)),
+        lines: lines.map(({ at, ...rest }) => ({ ...rest, at: Math.floor(at / 1000) })),
+        last: line,
+      },
+    });
+    this.opts.reports?.onReport?.({ agent, reason: 'scope_denied', ...r });
   }
+
+  // ------------------------------------------------------------ public reads
 
   /**
    * Unauthenticated routes every adapter serves before the guard:
-   * GET /.well-known/pentos.json and GET /pentos/v1/proof/{epoch}/{did_hash}.
+   * GET /.well-known/pentos.json, GET /pentos/v1/proof/{epoch}/{did_hash} and,
+   * unless publicHumanUsage is false, GET /pentos/v1/human/{did_hash}.
    */
-  async publicRoute(method: string, url: string): Promise<{ status: number; body: unknown } | null> {
+  async publicRoute(method: string, url: string): Promise<PublicResponse | null> {
     if (method.toUpperCase() !== 'GET') return null;
     const path = url.split('?')[0] ?? '';
+    const cache = (v: string) => ({ ...PUBLIC_HEADERS, 'cache-control': v });
     if (path === DISCOVERY_PATH) {
       await this.ready().catch(() => {});
-      return { status: 200, body: this.discovery() };
+      return { status: 200, body: this.discovery(), headers: cache('public, max-age=60') };
     }
     const m = PROOF_PATH.exec(path);
     if (m) {
       const p = await this.proof(Number(m[1]), m[2]!).catch(() => null);
-      return p ? { status: 200, body: p } : { status: 404, body: { error: 'no_proof' } };
+      return p
+        ? { status: 200, body: p, headers: cache('public, max-age=300') }
+        : { status: 404, body: { error: 'no_proof' }, headers: cache('no-store') };
     }
-    const h = HUMAN_USAGE_PATH.exec(path);
+    const h = this.opts.publicHumanUsage === false ? null : HUMAN_USAGE_PATH.exec(path);
     if (h) {
       const u = await this.humanUsage(h[1]!).catch(() => null);
-      return u ? { status: 200, body: u } : { status: 503, body: { error: 'store_unavailable' } };
+      return u
+        ? { status: 200, body: u, headers: cache('public, max-age=5') }
+        : { status: 503, body: { error: 'store_unavailable' }, headers: cache('no-store') };
     }
     return null;
   }
@@ -469,6 +757,8 @@ export class PentosGuard {
     return Math.floor(this.now() / 1000 / this.epochSecs);
   }
 
+  // ------------------------------------------------------------ pipeline
+
   private fail(
     code: GatewayErrorCode,
     extra: Partial<GatewayError> = {},
@@ -482,43 +772,119 @@ export class PentosGuard {
     };
   }
 
-  /** Run the pipeline (spec 11.1). Never throws for request problems. */
-  async handle(req: GuardRequest): Promise<GuardOutcome> {
-    try {
-      await this.ready();
-    } catch (e) {
-      this.log.error({ err: (e as Error).message }, 'pentos guard not ready');
-      return this.fail('registry_unavailable');
+  /** Attach the request id and log a rejection (never the signature, key or body). */
+  private finish(out: GuardOutcome, rid: string, method: string, url: string, phase: 'preflight' | 'pipeline' = 'pipeline'): GuardOutcome {
+    out.headers[REQUEST_ID_HEADER] = rid;
+    if (out.kind === 'next') {
+      out.ctx.requestId = rid;
+      return out;
     }
-    try {
-      return await this.pipeline(req);
-    } catch (e) {
-      if (e instanceof RegistryUnavailableError) {
-        this.log.warn({ err: e.message }, 'registry unavailable, failing closed');
-        return this.fail('registry_unavailable');
-      }
-      throw e;
+    if (out.body) {
+      const fields = {
+        req_id: rid,
+        code: out.body.error,
+        status: out.status,
+        method: method.toUpperCase(),
+        path: url.split('?')[0],
+        agent: out.body.agent,
+        principal: out.body.principal,
+        phase,
+      };
+      if (out.status >= 500) this.log.warn(fields, 'pentos request rejected');
+      else this.log.info(fields, 'pentos request rejected');
     }
+    return out;
   }
 
-  private async pipeline(req: GuardRequest): Promise<GuardOutcome> {
-    const store = this.store!;
-    const method = req.method.toUpperCase();
+  /**
+   * Cheap checks adapters run BEFORE reading the body: the four headers are
+   * present and the timestamp is fresh. Returns the refusal, or null to go on.
+   */
+  preflight(req: Pick<GuardRequest, 'method' | 'url' | 'header'>): GuardOutcome | null {
+    const rid = requestIdFrom(req.header(REQUEST_ID_HEADER));
+    const out = this.checkHeaders(req, Math.floor(this.now() / 1000));
+    return 'kind' in out ? this.finish(out, rid, req.method, req.url, 'preflight') : null;
+  }
 
-    // 1. headers
+  private checkHeaders(
+    req: Pick<GuardRequest, 'header'>,
+    nowSecs: number,
+  ): GuardOutcome | { agentHdr: string; nonce: string; sig: string; ts: number; agentShort: string } {
     const agentHdr = req.header(PENTOS_HEADERS.agent)?.trim().toLowerCase();
     const tsHdr = req.header(PENTOS_HEADERS.ts)?.trim();
     const nonce = req.header(PENTOS_HEADERS.nonce)?.trim().toLowerCase();
     const sig = req.header(PENTOS_HEADERS.sig)?.trim().toLowerCase();
     if (!agentHdr || !tsHdr || !nonce || !sig) return this.fail('missing_headers');
     const agentShort = agentHdr.slice(0, 16);
-
-    // 2. freshness
-    const nowSecs = Math.floor(this.now() / 1000);
     const ts = /^\d{1,12}$/.test(tsHdr) ? Number(tsHdr) : NaN;
     if (!Number.isFinite(ts) || Math.abs(nowSecs - ts) > this.freshness) {
       return this.fail('stale_request', { agent: agentShort });
     }
+    return { agentHdr, nonce, sig, ts, agentShort };
+  }
+
+  /** Run the pipeline (spec 11.1). Never throws for request problems. */
+  async handle(req: GuardRequest): Promise<GuardOutcome> {
+    const rid = requestIdFrom(req.header(REQUEST_ID_HEADER));
+    const done = (o: GuardOutcome) => this.finish(o, rid, req.method, req.url);
+    try {
+      await this.ready();
+    } catch (e) {
+      this.log.error({ req_id: rid, err: (e as Error).message }, 'pentos guard not ready');
+      return done(this.fail('registry_unavailable'));
+    }
+    if (this.policyState.state === 'mismatch') return done(this.fail('registry_unavailable'));
+    try {
+      return done(await this.pipeline(req, rid));
+    } catch (e) {
+      if (e instanceof RegistryUnavailableError) {
+        this.log.warn({ req_id: rid, err: e.message }, 'registry unavailable, failing closed');
+        return done(this.fail('registry_unavailable'));
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * Tell the guard how the handler answered. A 5xx refunds the quota (and, if
+   * the epoch's receipt has not been snapshotted yet, the usage) charged for
+   * the request. withPentos and the Express and Fastify adapters call this;
+   * callers of guardFetchRequest should call it with the handler's status.
+   * Calling it more than once is harmless.
+   */
+  async settle(ctx: PentosContext, status: number): Promise<void> {
+    const charge = this.charges.get(ctx);
+    this.charges.delete(ctx);
+    if (!charge || status < 500 || !this.store?.refund) return;
+    const nowSecs = Math.floor(this.now() / 1000);
+    // the receipt snapshot is taken receiptGrace after the epoch closes; leave usage alone near that point
+    const usageOpen = nowSecs < (charge.epoch + 1) * this.epochSecs + this.receiptGrace / 2;
+    const args: QuotaArgs = usageOpen ? charge.args : { ...charge.args, usageKey: undefined, usageField: undefined };
+    try {
+      await this.store.refund(args);
+      this.log.info({ req_id: ctx.requestId, status, cost: ctx.cost, usage_refunded: usageOpen }, 'pentos quota refunded after a 5xx');
+    } catch (e) {
+      this.log.error({ req_id: ctx.requestId, err: (e as Error).message }, 'pentos refund failed');
+    }
+  }
+
+  private async lookup(agent: string): Promise<CachedAgentView | null> {
+    try {
+      return await withTimeout(this.registry.agent(agent), this.registryBudget, 'registry lookup');
+    } catch (e) {
+      throw e instanceof RegistryUnavailableError ? e : new RegistryUnavailableError(e);
+    }
+  }
+
+  private async pipeline(req: GuardRequest, rid: string): Promise<GuardOutcome> {
+    const store = this.store!;
+    const method = req.method.toUpperCase();
+    const nowSecs = Math.floor(this.now() / 1000);
+
+    // 1-2. headers and freshness
+    const h = this.checkHeaders(req, nowSecs);
+    if ('kind' in h) return h;
+    const { agentHdr, nonce, sig, ts, agentShort } = h;
 
     // 3. signature, before the replay write so forged requests cannot burn nonces
     if (!PUBKEY.test(agentHdr) || !NONCE.test(nonce) || !SIG.test(sig)) {
@@ -539,22 +905,32 @@ export class PentosGuard {
     }
     if (!verifyPayload(agentHdr, payload, sig)) return this.fail('bad_signature', { agent: agentShort });
 
-    // 4. replay
+    // 4. registry (fail closed when neither the websocket nor polling has worked for 30 s).
+    // Looked up BEFORE the nonce is claimed: a key that is not registered gets
+    // unknown_agent without writing a nonce, so random keys cannot fill the
+    // replay cache. Replay protection is unchanged: nothing is charged or
+    // served before the nonce claim below, and replaying an unknown agent's
+    // request only gets unknown_agent again.
+    if (this.watcher && !this.watcher.healthy()) throw new RegistryUnavailableError('no websocket and polling failing');
+    const view = await this.lookup(agentHdr);
+    if (!view) return this.fail('unknown_agent', { agent: agentShort });
+
+    // 5. replay
     if (!(await store.claimNonce(`pentos:n:${agentHdr}:${nonce}`, this.replayTtl))) {
       return this.fail('replayed', { agent: agentShort });
     }
 
-    // 5. registry (fail closed when neither the websocket nor polling has worked for 30 s)
-    if (this.watcher && !this.watcher.healthy()) throw new RegistryUnavailableError('no websocket and polling failing');
-    const view = await this.registry.agent(agentHdr);
-    if (!view) return this.fail('unknown_agent', { agent: agentShort });
+    // 6. validity, plus local expiry checks: a cached view may be up to the TTL old
     const principal = view.did_hash.slice(0, 8);
     const who = { agent: agentShort, principal };
-    if (!view.valid) {
-      if (view.reason === 'unbound') {
+    let reason = view.valid ? null : (view.reason ?? 'revoked');
+    if (!reason && nowSecs >= view.expiry) reason = 'expired';
+    if (!reason && view.attested_until !== undefined && nowSecs >= view.attested_until) reason = 'unbound';
+    if (reason) {
+      if (reason === 'unbound') {
         if (this.policy.require_bound) return this.fail('principal_unbound', who);
       } else {
-        return this.fail(view.reason ?? 'revoked', who);
+        return this.fail(reason as GatewayErrorCode, who);
       }
     }
 
@@ -581,21 +957,36 @@ export class PentosGuard {
       return { kind: 'respond', status: 204, headers: quotaHeaders(human), body: null };
     }
 
-    // 6. policy
+    // 7. policy
     if (!route) return this.fail('route_not_in_policy', who);
     if (!view.scopes.includes(route.scope)) {
-      this.noteScopeDenied(agentHdr, { method, path, route: route.key, scope: route.scope, ts });
+      void this.track(this.noteScopeDenied(agentHdr, { req_id: rid, method, path, route: route.key, scope: route.scope, ts }));
       return this.fail('scope_denied', who);
     }
     let reputation: number | null = null;
     if (this.policy.min_reputation > 0) {
-      reputation = (await this.registry.reputation(view.owner)).score;
+      try {
+        reputation = (await withTimeout(this.registry.reputation(view.owner), this.registryBudget, 'reputation lookup')).score;
+      } catch (e) {
+        throw e instanceof RegistryUnavailableError ? e : new RegistryUnavailableError(e);
+      }
       if (reputation < this.policy.min_reputation) return this.fail('low_reputation', who);
     }
 
-    // 7. quota (atomic, shared per human)
-    const ttlSecs = Math.max(WINDOW_SECS[hw], WINDOW_SECS[aw]) + 60;
-    const q = await store.consume({ humanKey, agentKey, cost: route.cost, humanLimit, agentLimit, ttlSecs });
+    // 8. quota and usage accounting, in one atomic step (receipts read the usage hash)
+    const epoch = Math.floor(nowSecs / this.epochSecs);
+    const args: QuotaArgs = {
+      humanKey,
+      agentKey,
+      cost: route.cost,
+      humanLimit,
+      agentLimit,
+      ttlSecs: Math.max(WINDOW_SECS[hw], WINDOW_SECS[aw]) + 60,
+      usageKey: `pentos:u:${this.serviceId}:${epoch}`,
+      usageField: view.did_hash,
+      usageTtlSecs: this.usageTtl,
+    };
+    const q = await store.consume(args);
     if (!q.ok) {
       const code = q.which === 'agent' ? 'agent_quota_exhausted' : 'human_quota_exhausted';
       const hdrs = quotaHeaders(q.human);
@@ -604,12 +995,6 @@ export class PentosGuard {
         return this.fail(code, { ...who, remaining: 0, resets_at: aReset }, { ...hdrs, [PENTOS_HEADERS.resetsAt]: String(aReset) });
       }
       return this.fail(code, { ...who, remaining: 0, resets_at: resetsAt }, hdrs);
-    }
-
-    // 8. account (receipts read this hash at each epoch boundary)
-    if (route.cost > 0) {
-      const epoch = Math.floor(nowSecs / this.epochSecs);
-      await store.account(`pentos:u:${this.serviceId}:${epoch}`, view.did_hash, route.cost, this.usageTtl);
     }
 
     // 9. headers out
@@ -626,6 +1011,7 @@ export class PentosGuard {
       route: route.key,
       cost: route.cost,
     };
+    if (route.cost > 0) this.charges.set(ctx, { args, epoch });
     return { kind: 'next', ctx, headers: quotaHeaders(q.human) };
   }
 }

@@ -160,8 +160,8 @@ describe('polling fallback and fail closed', () => {
     s.source.h!.onUp();
     const a = s.mk();
     expect(await code(a.fetch(`${BASE}/events`))).toBe('ok');
+    s.chain.down = true; // chain unreachable, then the websocket drops (which polls at once)
     s.source.h!.onDown('test');
-    s.chain.down = true;
     s.advance(29_000);
     expect(await s.guard.watcher!.poll()).toBe(false);
     expect(await code(a.fetch(`${BASE}/events`))).toBe('ok'); // within 30 s, cache still trusted

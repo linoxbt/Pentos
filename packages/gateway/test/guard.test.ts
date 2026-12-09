@@ -347,7 +347,7 @@ describe('pipeline: every rejection code (spec 11.8)', () => {
 });
 
 describe('registry cache', () => {
-  it('caches 30 s, dedupes concurrent misses, and serves stale only within the grace window', async () => {
+  it('caches 20 s, dedupes concurrent misses, and serves stale only within the grace window (30 s in total, spec 5)', async () => {
     const chain = new FakeChain();
     let t = 0;
     const cache = new RegistryCache(chain, { now: () => t });
@@ -355,16 +355,16 @@ describe('registry cache', () => {
     chain.agents.set(pk, view(pk));
     await Promise.all(Array.from({ length: 20 }, () => cache.agent(pk)));
     expect(chain.calls.agent).toBe(1);
-    t = 29_000;
+    t = 19_000;
     await cache.agent(pk);
     expect(chain.calls.agent).toBe(1);
-    t = 31_000;
+    t = 21_000;
     await cache.agent(pk);
     expect(chain.calls.agent).toBe(2);
     chain.down = true;
-    t = 31_000 + 45_000; // past TTL, within grace
+    t = 21_000 + 25_000; // past TTL, within grace
     expect(await cache.agent(pk)).toMatchObject({ agent_pubkey: pk });
-    t = 31_000 + 61_000; // past TTL + grace
+    t = 21_000 + 30_000; // the entry is 30 s old: fail closed
     await expect(cache.agent(pk)).rejects.toThrow(/registry unavailable/);
   });
 
