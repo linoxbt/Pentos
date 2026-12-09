@@ -16,9 +16,11 @@
   --color-ink: #0e1116;
   --color-ink-2: #2f3441;
   --color-muted: #5d6272;
-  --color-faint: #8d92a1;
-  --color-brand: #7357ff;
-  --color-brand-600: #5c3ff0;
+  /* small text must reach 4.5:1 (WCAG AA): faint is 4.7:1 on canvas, 5.1:1 on white */
+  --color-faint: #6a6f7f;
+  /* brand on brand-soft is 4.9:1, white on brand 5.6:1 */
+  --color-brand: #6447f5;
+  --color-brand-600: #5233e0;
   --color-brand-soft: #f1eeff;
   --color-night: #17191c;
   --color-night-2: #22252a;

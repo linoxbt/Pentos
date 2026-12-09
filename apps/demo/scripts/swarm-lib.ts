@@ -11,6 +11,8 @@ import { toUtf8 } from '@cosmjs/encoding';
 import { MsgExecuteContract } from 'cosmjs-types/cosmwasm/wasm/v1/tx';
 import { PentosAgent, PentosError } from '@pentos/agent';
 import { verifyProof } from '@pentos/gateway';
+import { agentsFileProblem, agentViewProblem } from './run-env';
+import { explorerTxUrl } from '../lib/explorer';
 import {
   bindPayload,
   didHash,
@@ -127,7 +129,17 @@ export interface AgentsFile {
 }
 
 export function readAgents(file: string): AgentsFile | null {
-  return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as AgentsFile) : null;
+  if (!existsSync(file)) return null;
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as AgentsFile;
+  } catch {
+    return { pentos: 'invalid' } as unknown as AgentsFile;
+  }
+}
+
+/** Anything that can run a contract query (a signing client or a plain CosmWasmClient). */
+export interface Querier {
+  queryContractSmart(address: string, msg: Record<string, unknown>): Promise<unknown>;
 }
 
 /** Register n fresh agents in one RegisterAgents tx (50 max) and write them to agents.json. */
@@ -135,8 +147,9 @@ export async function registerAgents(
   env: Env,
   h: Human,
   n: number,
-  o: { scopes: string[]; capUmec: string; days?: number; file?: string; label?: string },
+  o: { scopes: string[]; capUmec: string; days?: number; file?: string; label?: string; force?: boolean },
 ): Promise<{ keys: AgentKey[]; txHash: string }> {
+  if (o.file && existsSync(o.file) && !o.force) throw new Error(`${o.file} exists: not overwriting it (pass --force to replace it)`);
   if (n < 1 || n > 50) throw new Error('1 to 50 agents per transaction');
   const keys = Array.from({ length: n }, (_, i) => {
     const k = generateKey();
@@ -155,16 +168,57 @@ export async function registerAgents(
   return { keys, txHash: r.transactionHash };
 }
 
-/** Agents from agents.json that are still valid on-chain; registers a fresh set when fewer than n remain. */
-export async function ensureAgents(env: Env, h: Human, n: number, file: string, o: { scopes: string[]; capUmec: string }): Promise<{ keys: AgentKey[]; txHash?: string }> {
+/**
+ * Why agents.json cannot be used as is (file, chain and scopes checked), or null when
+ * its first n agents are registered, valid and have the scopes.
+ */
+export async function agentsProblem(env: Env, q: Querier, file: string, n: number, o: { scopes: string[]; owner?: string }): Promise<string | null> {
   const f = readAgents(file);
-  if (f && f.owner === h.address && f.contract === env.PENTOS_CONTRACT && f.agents.length >= n) {
-    const views = await Promise.all(
-      f.agents.slice(0, n).map((a) => h.client.queryContractSmart(env.PENTOS_CONTRACT, { agent: { agent_pubkey: a.agent_pubkey } }).catch(() => null) as Promise<AgentView | null>),
-    );
-    if (views.every((v) => v?.valid && o.scopes.every((s) => v.scopes.includes(s)))) return { keys: f.agents.slice(0, n) };
+  const bad = agentsFileProblem(f, { chainId: env.PENTOS_CHAIN_ID, contract: env.PENTOS_CONTRACT, n, owner: o.owner });
+  if (bad) return bad;
+  const views = await Promise.all(
+    f!.agents
+      .slice(0, n)
+      .map((a) => (q.queryContractSmart(env.PENTOS_CONTRACT, { agent: { agent_pubkey: a.agent_pubkey } }) as Promise<AgentView | null>).catch(() => null)),
+  );
+  for (let i = 0; i < views.length; i++) {
+    const why = agentViewProblem(views[i] ?? null, { scopes: o.scopes, owner: f!.owner });
+    if (why) return `agent ${f!.agents[i]!.label} ${why}`;
   }
-  return registerAgents(env, h, n, { ...o, file });
+  return null;
+}
+
+/**
+ * The swarm's agents from agents.json, checked on-chain. It never registers silently:
+ * when the file is missing or unfit it fails with what to do, unless `register` is set
+ * (--register / SWARM_REGISTER=1); it never overwrites an existing file without `force`.
+ */
+export async function ensureAgents(
+  env: Env,
+  q: Querier,
+  h: Human | null,
+  n: number,
+  file: string,
+  o: { scopes: string[]; capUmec: string; register?: boolean; force?: boolean; label?: string },
+): Promise<{ keys: AgentKey[]; owner: string; txHash?: string }> {
+  const why = await agentsProblem(env, q, file, n, { scopes: o.scopes, owner: o.register ? h?.address : undefined });
+  if (!why) {
+    const f = readAgents(file)!;
+    return { keys: f.agents.slice(0, n), owner: f.owner };
+  }
+  const exists = existsSync(file);
+  if (!o.register) {
+    throw new Error(
+      `${file}: ${why}.\n` +
+        `  Make the agents in the console: Agents -> "TicketDrop demo preset" (${n} agents, scopes ${o.scopes.join(' + ')}), ` +
+        `register them, then save the downloaded agents.json as ${file}.\n` +
+        `  Or pass --register (SWARM_REGISTER=1) to register ${n} new agents with HUMAN_MNEMONIC${exists ? ' (and --force to replace the existing file)' : ''}.`,
+    );
+  }
+  if (!h) throw new Error(`${file}: ${why}; --register needs HUMAN_MNEMONIC to sign RegisterAgents`);
+  if (exists && !o.force) throw new Error(`${file}: ${why}. It exists: pass --force to replace it with ${n} new agents`);
+  const r = await registerAgents(env, h, n, { scopes: o.scopes, capUmec: o.capUmec, file, force: o.force, label: o.label });
+  return { keys: r.keys, owner: h.address, txHash: r.txHash };
 }
 
 export function agentsFor(env: Env, keys: AgentKey[]): PentosAgent[] {
@@ -191,20 +245,22 @@ export class Demo {
     if (!r.ok) throw new Error(`${path}: HTTP ${r.status} ${JSON.stringify(j)}`);
     return j;
   }
-  reset(mode: 'A' | 'B') {
-    return this.admin('/admin/reset', { mode });
+  /** apiKeys / agents: the keys this run uses, so only they appear on the /live grid */
+  reset(mode: 'A' | 'B', allow: { apiKeys?: string[]; agents?: string[] } = {}) {
+    return this.admin('/admin/reset', { mode, ...allow });
   }
   event(kind: string, text: string, tx?: string) {
     return this.admin('/admin/event', { kind, text, tx }).catch(() => undefined);
   }
-  kill(k: { owner: string; tx?: string; startedAt: number }) {
+  /** agoMs: ms since the RevokeAll broadcast, measured here (the server never compares clocks) */
+  kill(k: { owner: string; tx?: string; agoMs: number; startedAt?: number }) {
     return this.admin('/admin/event', { kill: k });
   }
   receipt() {
     return this.admin('/admin/receipt') as Promise<{ epoch: number; posted: boolean; root?: string; txHash?: string; totalUnits?: number; humans?: number }>;
   }
   async live() {
-    return (await (await fetch(`${this.base}/api/live`)).json()) as import('../lib/demo').LiveSnapshot;
+    return (await (await fetch(`${this.base}/api/live`)).json()) as import('../lib/live-types').LiveSnapshot;
   }
 }
 
@@ -219,8 +275,8 @@ function tally(xs: string[]): Record<string, number> {
 
 /** Mode A: n API keys, each tries twice at once. All 20 tickets go to whoever runs the most keys. */
 export async function actModeA(demo: Demo, n: number) {
-  await demo.reset('A');
   const keys = Array.from({ length: n }, () => randomBytes(8).toString('hex'));
+  await demo.reset('A', { apiKeys: keys });
   const t0 = performance.now();
   const results = await Promise.all(
     keys.flatMap((k) =>
@@ -243,7 +299,7 @@ const buy = (base: string, a: PentosAgent) =>
 
 /** Mode B: the same human's agents, one try each at once. Pentos sells per_human (2), refuses the rest. */
 export async function actModeB(demo: Demo, agents: PentosAgent[], teammate?: PentosAgent) {
-  await demo.reset('B');
+  await demo.reset('B', { agents: [...agents, ...(teammate ? [teammate] : [])].map((a) => a.pubkeyHex) });
   const t0 = performance.now();
   const results = await Promise.all(agents.map((a) => buy(demo.base, a)));
   const ms = Math.round(performance.now() - t0);
@@ -287,8 +343,8 @@ export async function actPay(env: Env, demo: Demo, h: Human, agents: PentosAgent
 }
 
 /** One agent reads a route outside its scopes 3 times; the gateway files a Report on-chain. */
-export async function actScrape(env: Env, demo: Demo, h: Human, a: PentosAgent) {
-  const rep = async () => (await h.client.queryContractSmart(env.PENTOS_CONTRACT, { reputation: { owner: h.address } })) as ReputationView;
+export async function actScrape(env: Env, demo: Demo, q: Querier, owner: string, a: PentosAgent) {
+  const rep = async () => (await q.queryContractSmart(env.PENTOS_CONTRACT, { reputation: { owner } })) as ReputationView;
   const before = await rep();
   const results: string[] = [];
   for (let i = 0; i < 3; i++) {
@@ -322,32 +378,51 @@ export async function actReceipt(env: Env, demo: Demo, h: Human, serviceId: stri
 /**
  * Kill switch: every agent probes the gateway (HEAD /pentos/v1/quota) every 100 ms;
  * the human broadcasts RevokeAll; we time until every agent is refused.
+ * Without the human's key (h = null) the human presses "Stop all agents" in the console
+ * instead; the demo server then starts its timer from the chain event, and the times
+ * here run from the first refusal (the broadcast time is not known to this machine).
  */
-export async function actKill(env: Env, demo: Demo, h: Human, agents: PentosAgent[], timeoutMs = 15_000) {
+export async function actKill(env: Env, demo: Demo, h: Human | null, agents: PentosAgent[], o: { owner?: string; timeoutMs?: number } = {}) {
+  const timeoutMs = o.timeoutMs ?? (h ? 15_000 : 120_000);
   const refusedAt = new Map<string, number>();
   let stop = false;
   let t0 = 0;
+  let armed = false;
   const probe = async (a: PentosAgent) => {
     while (!stop && !refusedAt.has(a.pubkeyHex)) {
       try {
         await a.quota(demo.base);
       } catch (e) {
         const c = codeOf(e);
-        if (t0 && (c === 'revoked' || c === 'epoch')) refusedAt.set(a.pubkeyHex, performance.now());
+        if (armed && (c === 'revoked' || c === 'epoch')) {
+          const now = performance.now();
+          if (!t0) t0 = now;
+          refusedAt.set(a.pubkeyHex, now);
+        }
       }
       await sleep(100);
     }
   };
   const loops = agents.map(probe);
   await sleep(300);
-  // sign, then time from the broadcast (CheckTx accepted) to each refusal
-  const msg = { typeUrl: '/cosmwasm.wasm.v1.MsgExecuteContract', value: MsgExecuteContract.fromPartial({ sender: h.address, contract: env.PENTOS_CONTRACT, msg: toUtf8(JSON.stringify({ revoke_all: {} })), funds: [] }) };
-  const gas = await h.client.simulate(h.address, [msg], undefined);
-  const fee = calculateFee(Math.ceil(gas * 1.5), GasPrice.fromString(env.PENTOS_GAS_PRICE));
-  const wall = Date.now();
-  t0 = performance.now();
-  const txHash = await h.client.signAndBroadcastSync(h.address, [msg], fee);
-  await demo.kill({ owner: h.address, tx: txHash, startedAt: wall });
+  let txHash: string | undefined;
+  if (h) {
+    // sign, then time from the broadcast (CheckTx accepted) to each refusal
+    const msg = {
+      typeUrl: '/cosmwasm.wasm.v1.MsgExecuteContract',
+      value: MsgExecuteContract.fromPartial({ sender: h.address, contract: env.PENTOS_CONTRACT, msg: toUtf8(JSON.stringify({ revoke_all: {} })), funds: [] }),
+    };
+    const gas = await h.client.simulate(h.address, [msg], undefined);
+    const fee = calculateFee(Math.ceil(gas * 1.5), GasPrice.fromString(env.PENTOS_GAS_PRICE));
+    const wall = Date.now();
+    t0 = performance.now();
+    armed = true;
+    txHash = await h.client.signAndBroadcastSync(h.address, [msg], fee);
+    await demo.kill({ owner: h.address, tx: txHash, agoMs: Math.round(performance.now() - t0), startedAt: wall });
+  } else {
+    armed = true;
+    log(`press "Stop all agents" in the console${o.owner ? ` for ${o.owner}` : ''} now (waiting up to ${Math.round(timeoutMs / 1000)} s)`);
+  }
   const deadline = performance.now() + timeoutMs;
   while (refusedAt.size < agents.length && performance.now() < deadline) await sleep(50);
   stop = true;
@@ -355,7 +430,7 @@ export async function actKill(env: Env, demo: Demo, h: Human, agents: PentosAgen
   const times = [...refusedAt.values()].map((t) => t - t0).sort((a, b) => a - b);
   // the inclusion height, for the run record
   let height: number | undefined;
-  for (let i = 0; i < 40 && !height; i++) {
+  for (let i = 0; h && txHash && i < 40 && !height; i++) {
     height = (await h.client.getTx(txHash))?.height;
     if (!height) await sleep(250);
   }
@@ -363,6 +438,7 @@ export async function actKill(env: Env, demo: Demo, h: Human, agents: PentosAgen
   return {
     txHash,
     height,
+    timedFrom: h ? ('broadcast' as const) : ('first_refusal' as const),
     agents: agents.length,
     refused: refusedAt.size,
     firstMs: times.length ? Math.round(times[0]!) : null,
@@ -372,5 +448,5 @@ export async function actKill(env: Env, demo: Demo, h: Human, agents: PentosAgen
 }
 
 export function txUrl(env: Env, tx: string) {
-  return env.PENTOS_EXPLORER_TX_URL ? `${env.PENTOS_EXPLORER_TX_URL}${tx}` : tx;
+  return explorerTxUrl(env.PENTOS_EXPLORER_TX_URL, tx) ?? tx;
 }

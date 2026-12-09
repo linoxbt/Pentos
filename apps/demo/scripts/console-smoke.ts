@@ -1,6 +1,6 @@
 /**
  * Console smoke test against the local devnet (scripts/devnet.sh up):
- * fresh human -> Bind -> 3 agents (keys downloaded once) -> cap + deposit ->
+ * fresh human -> Bind -> 3 agents (keys shown and downloaded before the register tx) -> cap + deposit ->
  * Usage (live gateway counter + reputation) -> kill switch, in Chromium at 360 px.
  *
  *   pnpm --filter @pentos/demo e2e:console
@@ -17,10 +17,11 @@ import { GasPrice, SigningStargateClient } from '@cosmjs/stargate';
 import { CosmWasmClient } from '@cosmjs/cosmwasm-stargate';
 import { pubkeyFromPrivate, type AgentView } from '@pentos/shared';
 import { guardFetchRequest, MemoryStore, pentosGuard } from '@pentos/gateway';
+import { envFileName } from './run-env';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../../..');
-loadEnv({ path: resolve(root, '.env.devnet'), quiet: true });
+loadEnv({ path: resolve(root, envFileName()), quiet: true });
 const env = process.env as Record<string, string>;
 const SHOTS = process.env.SMOKE_SHOTS ?? resolve(root, 'apps/demo/.smoke');
 mkdirSync(SHOTS, { recursive: true });
@@ -151,6 +152,12 @@ async function main() {
   const file = JSON.parse(readFileSync((await download.path())!, 'utf8')) as { owner: string; agents: Array<{ label: string; agent_pubkey: string; private_key: string }> };
   if (file.owner !== address || file.agents.length !== 3) throw new Error('agents.json has the wrong owner or count');
   for (const a of file.agents) if (pubkeyFromPrivate(a.private_key) !== a.agent_pubkey) throw new Error('agents.json key mismatch');
+  // keys come before the tx: nothing is registered until the human confirms they saved them
+  const registerBtn = page.getByRole('button', { name: 'Register 3 agents' });
+  if (!(await registerBtn.isDisabled())) throw new Error('Register is enabled before "I saved the keys" is ticked');
+  await page.getByLabel('I saved the keys').check();
+  await registerBtn.click();
+  await page.getByTestId('keys-once').getByTestId('tx-ok').waitFor(T);
   await page.getByRole('button', { name: 'Done' }).click();
   await page.locator('[data-testid=agent-row][data-status=active]').nth(2).waitFor(T);
   if (await page.getByText(file.agents[0]!.private_key).count()) throw new Error('private key still on screen after Done');

@@ -1,16 +1,21 @@
 /**
- * End to end on the local devnet (spec 21): the full demo script, three times in a
- * row, with assertions, and run records written to deployments/devnet-runs.json.
+ * End to end (spec 21): the full demo script, three times in a row, with assertions,
+ * and run records written to deployments/<chain>-runs.json (devnet-runs.json on the
+ * local devnet; the chain comes from PENTOS_CHAIN_ID).
  *
- *   pnpm --filter @pentos/demo e2e            # 3 runs
+ *   pnpm --filter @pentos/demo e2e            # 3 runs on the env in PENTOS_ENV_FILE (default .env.devnet)
  *   E2E_RUNS=1 pnpm --filter @pentos/demo e2e
  *
- * Each run registers its own service (and verifies it), uses a fresh human with 50
- * agents and a fresh teammate, so the runs are independent and must match exactly:
+ * Humans: on the devnet each run funds a fresh human and teammate. Set HUMAN_MNEMONIC and
+ * HUMAN2_MNEMONIC to reuse two humans instead; on ME Hub (chain id mechain_*) they are
+ * required, because a fresh wallet has no ME ID there. Already-bound humans are not bound again.
+ *
+ * Each run registers its own service (and verifies it) and 50 new agents, so the runs
+ * are independent and must match exactly:
  *   Mode A sells 20 of 20 to 50 API keys; Mode B sells 2 and refuses 48 with
  *   human_quota_exhausted; the teammate still gets 2; an MCP agent is refused at the
  *   human's limit; 10 of 50 pays land under a 0.1 MEC cap (40 HumanCapExceeded);
- *   scraping x3 files a counted Report (500 -> 400); the epoch receipt includes the
+ *   scraping x3 files a counted Report (500 -> 400; -100 for reused humans); the epoch receipt includes the
  *   human and the proof verifies on-chain; RevokeAll refuses all 50 agents in < 5 s.
  */
 import { config as loadEnv } from 'dotenv';
@@ -25,6 +30,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createPentosMcpServer } from '@pentos/mcp';
 import type { Policy } from '@pentos/shared';
 import { registerService } from '../../../scripts/register-service';
+import { envFileName, humanPlan, runsFileFor } from './run-env';
 import {
   Demo,
   actKill,
@@ -39,13 +45,15 @@ import {
   humanFrom,
   registerAgents,
   type Env,
+  type Human,
 } from './swarm-lib';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../../..');
 const demoDir = resolve(here, '..');
-loadEnv({ path: resolve(root, '.env.devnet'), quiet: true });
+loadEnv({ path: resolve(root, envFileName()), quiet: true });
 const env = process.env as unknown as Env & Record<string, string>;
+const PLAN = humanPlan(process.env);
 const RUNS = Number(process.env.E2E_RUNS ?? 3);
 const SHOTS = resolve(demoDir, '.runs');
 const RELAYER_PORT = 8796;
@@ -67,13 +75,13 @@ function run(cmd: string, args: string[], extra: Record<string, string>, cwd: st
   return p;
 }
 
-async function waitFor(url: string, ok: (r: Response) => boolean, ms = 90_000) {
+async function waitFor(url: string, ok: (r: Response) => boolean | Promise<boolean>, ms = 90_000) {
   const t0 = Date.now();
   let last = '';
   while (Date.now() - t0 < ms) {
     try {
       const r = await fetch(url);
-      if (ok(r)) return;
+      if (await ok(r.clone())) return;
       last = `HTTP ${r.status} ${(await r.text()).slice(0, 200)}`;
     } catch (e) {
       last = (e as Error).message;
@@ -112,7 +120,7 @@ async function mcpRefusal(agentKey: string, base: string) {
   return { valid: who.structuredContent?.valid, status: r.structuredContent?.status, code: r.structuredContent?.pentos_error?.code };
 }
 
-async function oneRun(i: number, deployer: Awaited<ReturnType<typeof humanFrom>>, policy: Policy, page: any): Promise<RunRecord> {
+async function oneRun(i: number, deployer: Human | null, policy: Policy, page: any): Promise<RunRecord> {
   const serviceId = `ticketdrop-e2e-${Date.now().toString(36)}-${i}`;
   const port = 3200 + i;
   const base = `http://127.0.0.1:${port}`;
@@ -137,6 +145,8 @@ async function oneRun(i: number, deployer: Awaited<ReturnType<typeof humanFrom>>
       DEMO_SERVICE_ID: serviceId,
       DEMO_ADMIN_TOKEN: token,
       DEMO_AUTO_RECEIPTS: '0',
+      // one local next start: the in-memory store is fine here (production builds refuse it otherwise)
+      DEMO_ALLOW_MEMORY_STORE: '1',
       PENTOS_EPOCH_SECS: '600',
       PENTOS_EXPLORER_TX_URL: env.PENTOS_EXPLORER_TX_URL ?? '',
       NEXT_TELEMETRY_DISABLED: '1',
@@ -145,8 +155,11 @@ async function oneRun(i: number, deployer: Awaited<ReturnType<typeof humanFrom>>
     `demo-${i}`,
   );
   try {
-    // discovery answers 200 only once the boot check against the chain has passed
-    await waitFor(`${base}/.well-known/pentos.json`, (r) => r.status === 200);
+    // discovery always answers; gateway_pubkey is set once the boot check against the chain has passed
+    await waitFor(
+      `${base}/.well-known/pentos.json`,
+      async (r) => r.status === 200 && !!((await r.json().catch(() => ({}))) as { gateway_pubkey?: string }).gateway_pubkey,
+    );
     await sleep(1500); // websocket subscription
     const demo = new Demo(base, token);
     await page?.goto(`${base}/live`);
@@ -157,15 +170,15 @@ async function oneRun(i: number, deployer: Awaited<ReturnType<typeof humanFrom>>
       }
     };
 
-    const human = await freshHuman(env, deployer);
+    const human: Human = PLAN.kind === 'given' ? await humanFrom(env, PLAN.human) : await freshHuman(env, deployer!);
     const bind = await ensureBound(env, human);
     const agents = await registerAgents(env, human, 50, { scopes: ['tickets:buy', 'pay'], capUmec: '50000', label: `run${i}` });
-    const mate = await freshHuman(env, deployer, '1000000');
+    const mate: Human = PLAN.kind === 'given' ? await humanFrom(env, PLAN.teammate) : await freshHuman(env, deployer!, '1000000');
     await ensureBound(env, mate);
     const mateKeys = await registerAgents(env, mate, 1, { scopes: ['tickets:buy'], capUmec: '0', label: 'mate' });
     const swarm = agentsFor({ ...env, PENTOS_RELAYER_URL: `http://127.0.0.1:${RELAYER_PORT}` }, agents.keys);
     const teammate = agentsFor(env, mateKeys.keys)[0];
-    void demo.event('bind', 'BindPrincipal', bind.txHash);
+    if (bind.txHash) void demo.event('bind', 'BindPrincipal', bind.txHash);
     void demo.event('register', 'RegisterAgents x50 (one tx)', agents.txHash);
 
     const a = await actModeA(demo, 50);
@@ -197,9 +210,15 @@ async function oneRun(i: number, deployer: Awaited<ReturnType<typeof humanFrom>>
     expect(pay.spentThisRun === '100000', 'exactly 0.1 MEC spent', pay.spentThisRun);
     await shot('3-pay');
 
-    const scrape = await actScrape(env, demo, human, swarm[49]!);
+    const scrape = await actScrape(env, demo, human.client, human.address, swarm[49]!);
     expect(scrape.results.scope_denied === 3, '3 x scope_denied', scrape.results);
-    expect(scrape.reportTx && scrape.counted && scrape.scoreBefore === 500 && scrape.scoreAfter === 400, 'report counted: 500 -> 400', scrape);
+    if (PLAN.kind === 'fresh') {
+      expect(scrape.reportTx && scrape.counted && scrape.scoreBefore === 500 && scrape.scoreAfter === 400, 'report counted: 500 -> 400', scrape);
+    } else {
+      // reused humans carry earlier runs' reports and revocations: check the drop only (floor 0)
+      const drop = scrape.scoreBefore - scrape.scoreAfter;
+      expect(scrape.reportTx && scrape.counted && (drop === 100 || (scrape.scoreAfter === 0 && drop >= 0)), 'report counted: -100', scrape);
+    }
 
     const receipt = await actReceipt(env, demo, human, serviceId);
     expect(receipt.verified && receipt.units === 2 && receipt.humans === 2 && receipt.totalUnits === 4, 'receipt: 2 humans, 4 units, proof verifies', receipt);
@@ -218,7 +237,10 @@ async function oneRun(i: number, deployer: Awaited<ReturnType<typeof humanFrom>>
         modeB: { sold: b.sold, results: fmt(b.results), teammate: b.teammate },
         mcp,
         pay: { results: fmt(pay.results), spent_umec: pay.spentThisRun },
-        report: { counted: scrape.counted, reputation: `${scrape.scoreBefore} -> ${scrape.scoreAfter}` },
+        report: {
+          counted: scrape.counted,
+          reputation: PLAN.kind === 'fresh' ? `${scrape.scoreBefore} -> ${scrape.scoreAfter}` : 'reused human: -100',
+        },
         receipt: { humans: receipt.humans, total_units: receipt.totalUnits, my_units: receipt.units, proof_verified: receipt.verified },
         kill: { refused: `${kill.refused}/${kill.agents}`, under_5s: (kill.allMs ?? 1e9) < 5000 },
       },
@@ -245,7 +267,8 @@ async function oneRun(i: number, deployer: Awaited<ReturnType<typeof humanFrom>>
 async function main() {
   mkdirSync(SHOTS, { recursive: true });
   const policy = JSON.parse(readFileSync(resolve(demoDir, 'policy.json'), 'utf8')) as Policy;
-  const deployer = await humanFrom(env, env.DEPLOYER_MNEMONIC!);
+  // the funder of fresh humans (devnet); reused humans need no funder
+  const deployer = PLAN.kind === 'fresh' ? await humanFrom(env, env.DEPLOYER_MNEMONIC!) : null;
 
   run('pnpm', ['exec', 'tsx', 'src/index.ts'], { PORT: String(RELAYER_PORT), HOST: '127.0.0.1', LOG_LEVEL: 'warn' }, resolve(root, 'services/relayer'), 'relayer');
   if (!process.env.E2E_SKIP_BUILD || !existsSync(resolve(demoDir, '.next/BUILD_ID'))) {
@@ -279,7 +302,7 @@ async function main() {
   const first = JSON.stringify(records[0]!.outcome);
   for (const r of records) expect(JSON.stringify(r.outcome) === first, `run ${r.run} outcome identical to run 1`, r.outcome);
 
-  const file = resolve(root, 'deployments/devnet-runs.json');
+  const file = resolve(root, runsFileFor(env.PENTOS_CHAIN_ID));
   writeFileSync(
     file,
     JSON.stringify({ chain_id: env.PENTOS_CHAIN_ID, contract: env.PENTOS_CONTRACT, ran_at: new Date().toISOString(), runs: records }, null, 2) + '\n',

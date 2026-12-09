@@ -55,6 +55,22 @@ export const chain = {
   },
 };
 
+/**
+ * Which of these agent keys are registered on-chain (null = not found). After a wallet or
+ * broadcast timeout the tx may still have landed, so check before calling it a failure.
+ * Throws when the chain cannot be asked at all.
+ */
+export async function registeredAgents(pubkeys: string[]): Promise<Array<AgentView | null>> {
+  return Promise.all(
+    pubkeys.map((pk) =>
+      chain.agent(pk).catch((e: Error) => {
+        if (/not found/i.test(e.message)) return null;
+        throw e;
+      }),
+    ),
+  );
+}
+
 export interface ChainEventRow {
   txHash: string;
   height: number;
@@ -106,6 +122,7 @@ export const FRIENDLY: Partial<Record<string, string>> = {
   InvalidField: 'One of the values is out of range',
   InsufficientVault: 'The vault does not hold that much',
   WrongDenom: 'Deposits must be in MEC',
+  PipeInField: 'Labels and other text fields cannot contain the | character',
 };
 
 export class TxError extends Error {

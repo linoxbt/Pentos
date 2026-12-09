@@ -18,7 +18,10 @@ const sidebar = [
   'M12 3v8m5.7-5.3a8 8 0 11-11.4 0',
 ];
 
-/** The hero's product shot: TicketDrop in Mode B, as recorded on the devnet (run 1). */
+/**
+ * The hero's product shot: an illustration of TicketDrop in Mode B with the numbers of
+ * recorded devnet run 1 (deployments/devnet-runs.json). It is not a screenshot of /live.
+ */
 export function HeroMock() {
   const cells = Array.from({ length: 50 }, (_, i) => i >= 48);
   return (
@@ -32,11 +35,15 @@ export function HeroMock() {
         </span>
         <div className="text-left">
           <div className="text-[13px] font-medium text-ink">Agent 37 refused</div>
-          <div className="font-mono text-[10px] text-faint">human_quota_exhausted · just now</div>
+          <div className="font-mono text-[10px] text-faint">human_quota_exhausted · run 1</div>
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-2xl border border-line bg-surface text-left shadow-[0_30px_80px_-30px_rgb(14_17_22/0.35)]">
+      <div
+        className="overflow-hidden rounded-2xl border border-line bg-surface text-left shadow-[0_30px_80px_-30px_rgb(14_17_22/0.35)]"
+        role="img"
+        aria-label="Illustration of recorded devnet run 1: 4 of 20 tickets sold, 48 agents refused, spend capped at 0.10 MEC, kill switch 50 of 50 in 0.78 s"
+      >
         {/* browser chrome */}
         <div className="flex items-center gap-3 border-b border-line bg-canvas px-4 py-3">
           <div className="flex gap-1.5">
@@ -46,7 +53,7 @@ export function HeroMock() {
           </div>
           <div className="mx-auto flex min-w-0 items-center gap-2 truncate whitespace-nowrap rounded-full border border-line bg-surface px-3 py-1 font-mono text-[11px] text-muted">
             <PentosMark className="h-3.5 w-3.5 text-brand" />
-            pentos-app.netlify.app/live
+            Illustration · recorded devnet run 1
           </div>
           <div className="hidden w-12 sm:block" />
         </div>
@@ -88,7 +95,7 @@ export function HeroMock() {
 
             <div className="grid grid-cols-2 gap-3 p-4 lg:grid-cols-4">
               {[
-                { l: 'Tickets sold', v: '2', d: 'of 20', dt: 'text-emerald-600', tone: 'bg-emerald-500', bars: [30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 60] },
+                { l: 'Tickets sold', v: '4', d: 'of 20', dt: 'text-emerald-600', tone: 'bg-emerald-500', bars: [30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 60] },
                 { l: 'Agents refused', v: '48', d: 'quota', dt: 'text-rose-600', tone: 'bg-rose-500', bars: [10, 18, 25, 33, 40, 48, 55, 63, 70, 78, 86, 100] },
                 { l: 'Spend today', v: '0.10', d: 'MEC cap', dt: 'text-amber-600', tone: 'bg-amber-400', bars: [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 100, 100] },
                 { l: 'Kill switch', v: '0.78s', d: '50 / 50', dt: 'text-brand', tone: 'bg-brand', bars: [100, 92, 80, 70, 55, 45, 35, 25, 18, 10, 6, 4] },
@@ -139,6 +146,11 @@ export function HeroMock() {
           </div>
         </div>
       </div>
+      <p className="relative mt-3 text-center">
+        <span className="inline-block rounded-full bg-surface px-3 py-1 font-mono text-[11px] text-ink-2 shadow-sm">
+          Illustration · recorded devnet run 1 (local CosmWasm devnet). 4 sold: 2 to this human’s 50 agents, 2 to a second human.
+        </span>
+      </p>
     </div>
   );
 }
