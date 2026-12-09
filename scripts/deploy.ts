@@ -131,11 +131,14 @@ async function main(): Promise<void> {
   }
 
   const admin = process.env.ADMIN_ADDRESS || sender;
+  // fixed for the life of the contract: receipts are indexed by it
+  const epochSecs = Number(process.env.PENTOS_EPOCH_SECS || 600);
+  if (!Number.isInteger(epochSecs) || epochSecs < 10) throw new Error('PENTOS_EPOCH_SECS must be an integer >= 10');
   const msg: InstantiateMsg = {
     admin,
     attestor_pubkey: attestorPubkeyBase64(),
     denom: cfg.denom,
-    epoch_secs: 600,
+    epoch_secs: epochSecs,
     bind_ttl_max_secs: 604_800,
     max_agents_per_principal: 100,
   };
@@ -154,8 +157,8 @@ async function main(): Promise<void> {
       txs: { ...(prev.txs ?? {}), store: upload.transactionHash, instantiate: inst.transactionHash },
     },
   });
-  upsertEnv({ PENTOS_CONTRACT: inst.contractAddress, PENTOS_CODE_ID: String(upload.codeId) });
-  console.log(`wrote ${DEPLOYMENTS} and PENTOS_CONTRACT / PENTOS_CODE_ID to ${ENV_FILE}`);
+  upsertEnv({ PENTOS_CONTRACT: inst.contractAddress, PENTOS_CODE_ID: String(upload.codeId), PENTOS_EPOCH_SECS: String(epochSecs) });
+  console.log(`wrote ${DEPLOYMENTS} and PENTOS_CONTRACT / PENTOS_CODE_ID / PENTOS_EPOCH_SECS to ${ENV_FILE}`);
 }
 
 main().catch((err) => {

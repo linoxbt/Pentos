@@ -18,6 +18,7 @@
  *   scraping x3 files a counted Report (500 -> 400; -100 for reused humans); the epoch receipt includes the
  *   human and the proof verifies on-chain; RevokeAll refuses all 50 agents in < 5 s.
  */
+import { CosmWasmClient } from '@cosmjs/cosmwasm-stargate';
 import { config as loadEnv } from 'dotenv';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -57,6 +58,8 @@ const PLAN = humanPlan(process.env);
 const RUNS = Number(process.env.E2E_RUNS ?? 3);
 const SHOTS = resolve(demoDir, '.runs');
 const RELAYER_PORT = 8796;
+/** the contract's epoch_secs, read at start (receipts are per epoch) */
+let EPOCH_SECS = 600;
 const procs: ChildProcess[] = [];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const say = (...a: unknown[]) => console.log('[e2e]', ...a);
@@ -147,7 +150,7 @@ async function oneRun(i: number, deployer: Human | null, policy: Policy, page: a
       DEMO_AUTO_RECEIPTS: '0',
       // one local next start: the in-memory store is fine here (production builds refuse it otherwise)
       DEMO_ALLOW_MEMORY_STORE: '1',
-      PENTOS_EPOCH_SECS: '600',
+      PENTOS_EPOCH_SECS: String(EPOCH_SECS),
       PENTOS_EXPLORER_TX_URL: env.PENTOS_EXPLORER_TX_URL ?? '',
       NEXT_TELEMETRY_DISABLED: '1',
     },
@@ -186,13 +189,16 @@ async function oneRun(i: number, deployer: Human | null, policy: Policy, page: a
     expect(a.results.ok === 20 && a.results.sold_out === 80, 'Mode A: 20 ok, 80 sold_out', a.results);
     await shot('1-mode-a');
 
-    // usage from Mode B to the receipt must fall in one 600 s epoch: start early in an epoch
-    const into = (Date.now() / 1000) % 600;
-    if (into > 600 - 120) {
-      say(`run ${i}: waiting ${Math.ceil(600 - into)} s for a fresh epoch`);
-      await sleep((600 - into + 2) * 1000);
+    // Mode B's usage is what the receipt covers, so it must fall in one epoch: start early in one
+    const margin = Math.min(120, EPOCH_SECS / 2);
+    const into = (Date.now() / 1000) % EPOCH_SECS;
+    if (into > EPOCH_SECS - margin) {
+      say(`run ${i}: waiting ${Math.ceil(EPOCH_SECS - into)} s for a fresh epoch`);
+      await sleep((EPOCH_SECS - into + 1) * 1000);
     }
+    const epochB = Math.floor(Date.now() / 1000 / EPOCH_SECS);
     const b = await actModeB(demo, swarm, teammate);
+    expect(Math.floor(Date.now() / 1000 / EPOCH_SECS) === epochB, 'Mode B ran within one epoch', { epochB, EPOCH_SECS });
     expect(b.results.ok === 2 && b.results.human_quota_exhausted === 48, 'Mode B: 2 ok, 48 human_quota_exhausted', b.results);
     expect(b.teammate[0] === 'ok' && b.teammate[1] === 'ok' && /quota_exhausted/.test(b.teammate[2] ?? ''), "teammate's own 2, then refused", b.teammate);
     expect(b.sold === 4, 'Mode B sold 4 (2 + teammate 2)', b.sold);
@@ -210,9 +216,16 @@ async function oneRun(i: number, deployer: Human | null, policy: Policy, page: a
     expect(pay.spentThisRun === '100000', 'exactly 0.1 MEC spent', pay.spentThisRun);
     await shot('3-pay');
 
-    const scrape = await actScrape(env, demo, human.client, human.address, swarm[49]!);
+    // A counted report costs a reused human 100 reputation for good, so with reused
+    // humans only run 1 files one (the budget is checked before run 1).
+    const reportThisRun = PLAN.kind === 'fresh' || i === 1;
+    const scrape = reportThisRun
+      ? await actScrape(env, demo, human.client, human.address, swarm[49]!)
+      : { results: { scope_denied: 3 }, reportTx: undefined, counted: false, scoreBefore: 0, scoreAfter: 0, skipped: true as const };
     expect(scrape.results.scope_denied === 3, '3 x scope_denied', scrape.results);
-    if (PLAN.kind === 'fresh') {
+    if ('skipped' in scrape) {
+      say(`run ${i}: scrape/report skipped (reused human; run 1 filed it)`);
+    } else if (PLAN.kind === 'fresh') {
       expect(scrape.reportTx && scrape.counted && scrape.scoreBefore === 500 && scrape.scoreAfter === 400, 'report counted: 500 -> 400', scrape);
     } else {
       // reused humans carry earlier runs' reports and revocations: check the drop only (floor 0)
@@ -220,7 +233,7 @@ async function oneRun(i: number, deployer: Human | null, policy: Policy, page: a
       expect(scrape.reportTx && scrape.counted && (drop === 100 || (scrape.scoreAfter === 0 && drop >= 0)), 'report counted: -100', scrape);
     }
 
-    const receipt = await actReceipt(env, demo, human, serviceId);
+    const receipt = await actReceipt(env, demo, human, serviceId, epochB, EPOCH_SECS);
     expect(receipt.verified && receipt.units === 2 && receipt.humans === 2 && receipt.totalUnits === 4, 'receipt: 2 humans, 4 units, proof verifies', receipt);
 
     const kill = await actKill(env, demo, human, swarm);
@@ -239,7 +252,7 @@ async function oneRun(i: number, deployer: Human | null, policy: Policy, page: a
         pay: { results: fmt(pay.results), spent_umec: pay.spentThisRun },
         report: {
           counted: scrape.counted,
-          reputation: PLAN.kind === 'fresh' ? `${scrape.scoreBefore} -> ${scrape.scoreAfter}` : 'reused human: -100',
+          reputation: 'skipped' in scrape ? 'skipped: reused human, filed in run 1' : PLAN.kind === 'fresh' ? `${scrape.scoreBefore} -> ${scrape.scoreAfter}` : 'reused human: -100',
         },
         receipt: { humans: receipt.humans, total_units: receipt.totalUnits, my_units: receipt.units, proof_verified: receipt.verified },
         kill: { refused: `${kill.refused}/${kill.agents}`, under_5s: (kill.allMs ?? 1e9) < 5000 },
@@ -264,8 +277,29 @@ async function oneRun(i: number, deployer: Human | null, policy: Policy, page: a
   }
 }
 
+/**
+ * Reused humans keep their reputation between runs: each run's kill switch (RevokeAll)
+ * costs 20 and run 1's counted report 100. Fail now, with the numbers, rather than
+ * with low_reputation in the middle of a run.
+ */
+async function checkReputationBudget(policy: Policy) {
+  if (PLAN.kind !== 'given') return;
+  const h = await humanFrom(env, PLAN.human);
+  const rep = (await h.client.queryContractSmart(env.PENTOS_CONTRACT, { reputation: { owner: h.address } })) as { score: number };
+  const need = policy.min_reputation + 100 + 20 * RUNS;
+  if (rep.score < need) {
+    throw new Error(
+      `HUMAN_MNEMONIC's reputation is ${rep.score}; ${RUNS} runs need at least ${need} (policy minimum ${policy.min_reputation} + 100 for the report + 20 per kill switch). Use another human, or E2E_RUNS=${Math.max(0, Math.floor((rep.score - policy.min_reputation - 100) / 20))}.`,
+    );
+  }
+}
+
 async function main() {
   mkdirSync(SHOTS, { recursive: true });
+  const reader = await CosmWasmClient.connect(env.PENTOS_RPC);
+  EPOCH_SECS = ((await reader.queryContractSmart(env.PENTOS_CONTRACT, { config: {} })) as { epoch_secs: number }).epoch_secs;
+  reader.disconnect();
+  say(`contract epoch: ${EPOCH_SECS} s`);
   const policy = JSON.parse(readFileSync(resolve(demoDir, 'policy.json'), 'utf8')) as Policy;
   // the funder of fresh humans (devnet); reused humans need no funder
   const deployer = PLAN.kind === 'fresh' ? await humanFrom(env, env.DEPLOYER_MNEMONIC!) : null;
@@ -290,6 +324,8 @@ async function main() {
     say('playwright not available: no /live screenshots');
   }
 
+  if (PLAN.kind === 'given') await checkReputationBudget(policy);
+
   const records: RunRecord[] = [];
   for (let i = 1; i <= RUNS; i++) {
     const t0 = Date.now();
@@ -299,8 +335,10 @@ async function main() {
   }
   await browser?.close();
 
-  const first = JSON.stringify(records[0]!.outcome);
-  for (const r of records) expect(JSON.stringify(r.outcome) === first, `run ${r.run} outcome identical to run 1`, r.outcome);
+  // with reused humans only run 1 files the report, so compare the rest of the outcome
+  const comparable = (o: RunRecord['outcome']) => JSON.stringify(PLAN.kind === 'fresh' ? o : { ...o, report: undefined });
+  const first = comparable(records[0]!.outcome);
+  for (const r of records) expect(comparable(r.outcome) === first, `run ${r.run} outcome identical to run 1`, r.outcome);
 
   const file = resolve(root, runsFileFor(env.PENTOS_CHAIN_ID));
   writeFileSync(

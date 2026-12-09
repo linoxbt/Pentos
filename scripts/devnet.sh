@@ -93,6 +93,7 @@ cmd_init() {
     echo "PENTOS_MEC_DECIMALS=6"
     echo "PENTOS_CONTRACT="
     echo "PENTOS_CODE_ID="
+    echo "PENTOS_EPOCH_SECS=30"
     echo "ATTESTOR_PRIVATE_KEY=$(node -e 'console.log(JSON.parse(process.argv[1]).private_key_hex)' "$attestor")"
     echo "PENTOS_DID_SOURCE=stub"
     echo "PENTOS_DID_STUB=1"

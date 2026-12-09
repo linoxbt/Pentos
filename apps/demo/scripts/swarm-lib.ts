@@ -260,8 +260,8 @@ export class Demo {
   kill(k: { owner: string; tx?: string; agoMs: number; startedAt?: number }) {
     return this.admin('/admin/event', { kill: k });
   }
-  receipt() {
-    return this.admin('/admin/receipt') as Promise<{ epoch: number; posted: boolean; root?: string; txHash?: string; totalUnits?: number; humans?: number }>;
+  receipt(epoch?: number) {
+    return this.admin('/admin/receipt', epoch === undefined ? {} : { epoch }) as Promise<{ epoch: number; posted: boolean; root?: string; txHash?: string; totalUnits?: number; humans?: number }>;
   }
   async live() {
     return (await (await fetch(`${this.base}/api/live`)).json()) as import('../lib/live-types').LiveSnapshot;
@@ -369,9 +369,14 @@ export async function actScrape(env: Env, demo: Demo, q: Querier, owner: string,
   return { results: tally(results), reportTx: report?.tx, counted: report ? !report.text.includes('already counted') : false, scoreBefore: before.score, scoreAfter: after.score };
 }
 
-/** Post this epoch's receipt now, then check the human's own proof against the on-chain root. */
-export async function actReceipt(env: Env, demo: Demo, h: Human, serviceId: string) {
-  const r = await demo.receipt();
+/**
+ * Post the receipt for `epoch` once it has ended (the contract refuses running
+ * epochs), then check the human's own proof against the on-chain root.
+ */
+export async function actReceipt(env: Env, demo: Demo, h: Human, serviceId: string, epoch: number, epochSecs: number) {
+  const wait = ((epoch + 1) * epochSecs + 3) * 1000 - Date.now(); // + a block for chain time
+  if (wait > 0) await sleep(wait);
+  const r = await demo.receipt(epoch);
   const onChain = (await h.client.queryContractSmart(env.PENTOS_CONTRACT, { receipt: { service_id: serviceId, epoch: r.epoch } })) as ReceiptView | null;
   const proofRes = await fetch(`${demo.base}/pentos/v1/proof/${r.epoch}/${h.didHash}`);
   const proof = proofRes.ok ? ((await proofRes.json()) as { units: number; leaf: string; proof: string[] }) : null;
