@@ -23,6 +23,7 @@ import {
   parseContractError,
   payPayload,
   requireEndpoints,
+  signedNewAgent,
   signPayload,
   type AgentView,
   type NewAgent,
@@ -65,13 +66,14 @@ async function main() {
 
   // 2. register 50 agents in one tx
   const keys = Array.from({ length: 50 }, () => generateKey());
-  const agents: NewAgent[] = keys.map((k, i) => ({
-    agent_pubkey: k.pubkeyHex,
-    label: `swarm-${String(i).padStart(2, '0')}`,
-    scopes: ['tickets:buy', 'api:read', 'pay'],
-    daily_spend_cap: '10000',
-    expiry: now + 30 * 86400,
-  }));
+  const agents: NewAgent[] = keys.map((k, i) =>
+    signedNewAgent(k.privateKeyHex, { chainId, contract: c, owner: human }, {
+      label: `swarm-${String(i).padStart(2, '0')}`,
+      scopes: ['tickets:buy', 'api:read', 'pay'],
+      daily_spend_cap: '10000',
+      expiry: now + 30 * 86400,
+    }),
+  );
   const reg = await client.execute(human, c, { register_agents: { agents } }, 1.5);
   log('register_agents x50', reg);
 

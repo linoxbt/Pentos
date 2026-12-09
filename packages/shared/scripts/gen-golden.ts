@@ -18,6 +18,7 @@ import {
   sha256Hex,
   signPayload,
 } from '../src/payloads';
+import { registerPayload } from '../src/register';
 
 // Fixed, publicly known TEST keys. Never use them on a real chain.
 const ATTESTOR_KEY = '01'.repeat(32);
@@ -88,6 +89,15 @@ const vectors = {
         nonce_hex: '9f1c2b7e4d5a6f708192a3b4c5d6e7f8',
       },
     ),
+  ],
+  // RegisterAgents proof of possession (packages/shared/src/register.ts)
+  register: [
+    signed('reg', AGENT_KEY, registerPayload({ chainId, contract, owner, agentPubkey }), {
+      chain_id: chainId,
+      contract,
+      owner,
+      agent_pubkey: agentPubkey,
+    }),
   ],
 };
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateKey, leafHashHex, sha256Hex, hexToBytes, bytesToHex, type AgentView } from '@pentos/shared';
+import { generateKey, leafHashHex, sha256Hex, hexToBytes, bytesToHex, registerPayload, verifyPayload, type AgentView } from '@pentos/shared';
 import {
   agentsFile,
   agentStatus,
@@ -24,6 +24,7 @@ import { readConfig, txLink } from '@/lib/config';
 
 const NOW = 1_765_000_000;
 const draft = { label: 'bot', scopes: ['tickets:buy', 'api:read'], dailyCapUmec: '0', expiry: NOW + 86400 };
+const ctx = { chainId: 'mechain_400-1', contract: 'me1contract', owner: 'me1owner' };
 
 describe('message builders', () => {
   it('validates scopes like the contract', () => {
@@ -56,22 +57,35 @@ describe('message builders', () => {
     expect(() => batchLabels(' ', 2)).toThrow(/label/);
   });
 
-  it('generates keys client-side and registers only public keys', () => {
-    const { keys, msg } = generateAgents(draft, 50);
+  it('generates keys client-side and registers only public keys, each signing its registration', () => {
+    const { keys, msg } = generateAgents(draft, 50, ctx);
     expect(keys).toHaveLength(50);
     const agents = (msg as unknown as { register_agents: { agents: Array<Record<string, unknown>> } }).register_agents.agents;
     expect(agents).toHaveLength(50);
-    expect(agents[0]).toEqual({ agent_pubkey: keys[0]!.agent_pubkey, label: 'bot-01', scopes: draft.scopes, daily_spend_cap: '0', expiry: draft.expiry });
+    expect(agents[0]).toEqual({
+      agent_pubkey: keys[0]!.agent_pubkey,
+      label: 'bot-01',
+      scopes: draft.scopes,
+      daily_spend_cap: '0',
+      expiry: draft.expiry,
+      sig: agents[0]!.sig,
+    });
+    keys.forEach((k, i) => {
+      const payload = registerPayload({ ...ctx, agentPubkey: k.agent_pubkey });
+      expect(verifyPayload(k.agent_pubkey, payload, agents[i]!.sig as string)).toBe(true);
+    });
     const json = JSON.stringify(msg);
     for (const k of keys) expect(json).not.toContain(k.private_key);
-    expect(() => generateAgents(draft, 51)).toThrow(/1 to 50/);
-    expect(() => generateAgents(draft, 0)).toThrow(/1 to 50/);
+    expect(() => generateAgents(draft, 51, ctx)).toThrow(/1 to 50/);
+    expect(() => generateAgents(draft, 0, ctx)).toThrow(/1 to 50/);
   });
 
-  it('rejects bad or duplicate pubkeys', () => {
+  it('rejects bad or duplicate pubkeys and missing proofs', () => {
     const { pubkeyHex } = generateKey();
-    expect(() => registerAgentsMsg([{ ...draft, pubkey: 'zz' }])).toThrow(/compressed/);
-    expect(() => registerAgentsMsg([{ ...draft, pubkey: pubkeyHex }, { ...draft, pubkey: pubkeyHex.toUpperCase() }])).toThrow(/Duplicate/);
+    const sig = 'ab'.repeat(64);
+    expect(() => registerAgentsMsg([{ ...draft, pubkey: 'zz', sig }])).toThrow(/compressed/);
+    expect(() => registerAgentsMsg([{ ...draft, pubkey: pubkeyHex, sig }, { ...draft, pubkey: pubkeyHex.toUpperCase(), sig }])).toThrow(/Duplicate/);
+    expect(() => registerAgentsMsg([{ ...draft, pubkey: pubkeyHex, sig: '' }])).toThrow(/signature/);
   });
 
   it('sends only changed fields on update', () => {
@@ -111,11 +125,13 @@ describe('message builders', () => {
     expect(withdrawMsg('5')).toEqual({ withdraw: { amount: '5' } });
     expect(setHumanCapMsg('100000')).toEqual({ set_human_cap: { daily_cap: '100000' } });
     expect(expiryFromDays(30, NOW)).toBe(NOW + 30 * 86400);
-    expect(() => expiryFromDays(0, NOW)).toThrow(/1 to 3650/);
+    expect(expiryFromDays(365, NOW)).toBe(NOW + 365 * 86400);
+    expect(() => expiryFromDays(0, NOW)).toThrow(/1 to 365/);
+    expect(() => expiryFromDays(366, NOW)).toThrow(/1 to 365/);
   });
 
   it('writes agents.json in the swarm format', () => {
-    const { keys } = generateAgents(draft, 2);
+    const { keys } = generateAgents(draft, 2, ctx);
     const f = JSON.parse(agentsFile(keys, { chainId: 'c', contract: 'me1c', owner: 'me1o' }));
     expect(f).toMatchObject({ pentos: '1', chain_id: 'c', contract: 'me1c', owner: 'me1o' });
     expect(f.agents[1]).toEqual(keys[1]);

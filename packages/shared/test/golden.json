@@ -80,5 +80,21 @@
       "pubkey": "03ebf948270e460d6dde0385f6fbc7d303d7fa6cbb9ce8a76ad23edbcd3e28c37d",
       "sig": "ec238c6a2e0965b991fa320db9a6e7651111dfbc33e2823b657485f5c164d3b4062614dfd954bba8f08d4828fd76c9178622a93760699425c352a81aaae03b14"
     }
+  ],
+  "register": [
+    {
+      "kind": "reg",
+      "fields": {
+        "chain_id": "mechain_400-1",
+        "contract": "me14hj2tavq8fpesdwxxcu44rty3hh90vhujrvcmstl4zr3txmfvw9sllyh3f",
+        "owner": "me1qyqszqgpqyqszqgpqyqszqgpqyqszqgp8apuk5",
+        "agent_pubkey": "03ebf948270e460d6dde0385f6fbc7d303d7fa6cbb9ce8a76ad23edbcd3e28c37d"
+      },
+      "payload": "pentos/reg/v1|mechain_400-1|me14hj2tavq8fpesdwxxcu44rty3hh90vhujrvcmstl4zr3txmfvw9sllyh3f|me1qyqszqgpqyqszqgpqyqszqgpqyqszqgp8apuk5|03ebf948270e460d6dde0385f6fbc7d303d7fa6cbb9ce8a76ad23edbcd3e28c37d",
+      "sha256": "b5fea8825e8db7eca3438a08d3768f02071bbec4318aeab4f95a79383c289dc1",
+      "private_key": "4242424242424242424242424242424242424242424242424242424242424201",
+      "pubkey": "03ebf948270e460d6dde0385f6fbc7d303d7fa6cbb9ce8a76ad23edbcd3e28c37d",
+      "sig": "4e6089e39494358b7805b0780204e0ce214f8668ec288223715320102cc0dec56659e14fa88f998d1924e9f76e3e591e07e8ef0beb06f93c1d89a9ee78a757bf"
+    }
   ]
 }

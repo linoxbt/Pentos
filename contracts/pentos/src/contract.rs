@@ -2,22 +2,22 @@
 use cosmwasm_std::entry_point;
 use cosmwasm_std::{
     coins, to_json_binary, Addr, BankMsg, Binary, Deps, DepsMut, Env, Event, MessageInfo, Order,
-    Response, StdError, StdResult, Timestamp, Uint128,
+    Response, StdError, StdResult, Storage, Timestamp, Uint128,
 };
-use cw2::set_contract_version;
+use cw2::{get_contract_version, set_contract_version};
 use cw_storage_plus::Bound;
-use cw_utils::must_pay;
+use cw_utils::{must_pay, nonpayable};
 
 use crate::error::ContractError;
 use crate::msg::{
-    AgentView, ExecuteMsg, InstantiateMsg, MigrateMsg, NewAgent, PrincipalView, QueryMsg,
-    ReputationView, SpendResponse,
+    AgentSpendResponse, AgentView, ExecuteMsg, InstantiateMsg, MigrateMsg, NewAgent,
+    PrincipalView, QueryMsg, ReputationView, SpendResponse,
 };
 use crate::reputation;
-use crate::sig::{bind_payload, pay_payload, verify};
+use crate::sig::{bind_payload, pay_payload, register_payload, verify};
 use crate::state::{
     Agent, AgentStatus, Config, Principal, Receipt, Report, Service, AGENTS, AGENT_SPEND, CONFIG,
-    DAY_SECS, DID_OWNER, HUMAN_SPEND, OWNER_AGENTS, PRINCIPALS, RECEIPTS, REPORTS,
+    DAY_SECS, DID_OWNER, HUMAN_SPEND, OWNER_AGENTS, PENDING_ADMIN, PRINCIPALS, RECEIPTS, REPORTS,
     REPORTS_AGAINST, REPORT_SEQ, REPORT_STRIKES, SERVICES, VAULT,
 };
 
@@ -32,6 +32,17 @@ pub const MAX_SCOPE_LEN: usize = 32;
 pub const MAX_LABEL_LEN: usize = 32;
 pub const MAX_URL_LEN: usize = 256;
 pub const PAY_SCOPE: &str = "pay";
+/// FR-02: attestations live at most 7 days.
+pub const MAX_BIND_TTL_SECS: u64 = 7 * DAY_SECS;
+/// Upper bound for `max_agents_per_principal`.
+pub const MAX_AGENTS_LIMIT: u32 = 1_000;
+/// An agent registration (or UpdateAgent expiry) reaches at most a year ahead.
+pub const MAX_AGENT_TTL_SECS: u64 = 365 * DAY_SECS;
+/// A signed payment intent may expire at most a day ahead.
+pub const MAX_INTENT_TTL_SECS: u64 = DAY_SECS;
+/// Once a binding has lapsed for this long, another address holding a fresh
+/// attestation for the same DID may take it over (lost key, squatted DID).
+pub const DID_REBIND_GRACE_SECS: u64 = DAY_SECS;
 
 // ---------------------------------------------------------------------------
 // entry points
@@ -53,9 +64,8 @@ pub fn instantiate(
     if msg.epoch_secs == 0 {
         return Err(ContractError::field("epoch_secs"));
     }
-    if msg.bind_ttl_max_secs == 0 {
-        return Err(ContractError::field("bind_ttl_max_secs"));
-    }
+    check_bind_ttl(msg.bind_ttl_max_secs)?;
+    check_max_agents(msg.max_agents_per_principal)?;
     let cfg = Config {
         admin,
         attestor_pubkey: msg.attestor_pubkey,
@@ -78,6 +88,11 @@ pub fn execute(
     info: MessageInfo,
     msg: ExecuteMsg,
 ) -> Result<Response, ContractError> {
+    // Only Deposit and PostBond take funds; anything attached elsewhere would be
+    // trapped in the contract, so refuse it.
+    if !matches!(msg, ExecuteMsg::Deposit {} | ExecuteMsg::PostBond {}) {
+        nonpayable(&info).map_err(|_| ContractError::NonPayable)?;
+    }
     match msg {
         ExecuteMsg::BindPrincipal {
             did_hash,
@@ -106,7 +121,7 @@ pub fn execute(
             expiry,
             label,
         ),
-        ExecuteMsg::RevokeAgent { agent_pubkey } => revoke_agent(deps, info, agent_pubkey),
+        ExecuteMsg::RevokeAgent { agent_pubkey } => revoke_agent(deps, env, info, agent_pubkey),
         ExecuteMsg::RevokeAll {} => revoke_all(deps, info),
         ExecuteMsg::Deposit {} => deposit(deps, info),
         ExecuteMsg::Withdraw { amount } => withdraw(deps, info, amount),
@@ -159,24 +174,53 @@ pub fn execute(
         ExecuteMsg::WithdrawBond { amount } => withdraw_bond(deps, info, amount),
         ExecuteMsg::UpdateConfig {
             attestor_pubkey,
-            epoch_secs,
             bind_ttl_max_secs,
             max_agents_per_principal,
         } => update_config(
             deps,
             info,
             attestor_pubkey,
-            epoch_secs,
             bind_ttl_max_secs,
             max_agents_per_principal,
         ),
+        ExecuteMsg::ProposeAdmin { new_admin } => propose_admin(deps, info, new_admin),
+        ExecuteMsg::AcceptAdmin {} => accept_admin(deps, info),
+        ExecuteMsg::Unbind { did_hash } => unbind(deps, env, info, did_hash),
     }
+}
+
+/// "1.2.3" -> [1, 2, 3]; pre-release / build suffixes are ignored.
+fn parse_version(v: &str) -> Option<Vec<u64>> {
+    let core = v.split(['-', '+']).next()?;
+    core.split('.').map(|p| p.parse::<u64>().ok()).collect()
 }
 
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn migrate(deps: DepsMut, _env: Env, _msg: MigrateMsg) -> Result<Response, ContractError> {
+    let stored = get_contract_version(deps.storage)?;
+    if stored.contract != CONTRACT_NAME {
+        return Err(ContractError::InvalidMigration {
+            reason: format!("cannot migrate from {}", stored.contract),
+        });
+    }
+    let (from, to) = match (parse_version(&stored.version), parse_version(CONTRACT_VERSION)) {
+        (Some(f), Some(t)) => (f, t),
+        _ => {
+            return Err(ContractError::InvalidMigration {
+                reason: format!("unparseable version {}", stored.version),
+            })
+        }
+    };
+    if from > to {
+        return Err(ContractError::InvalidMigration {
+            reason: format!("downgrade from {} to {CONTRACT_VERSION}", stored.version),
+        });
+    }
     set_contract_version(deps.storage, CONTRACT_NAME, CONTRACT_VERSION)?;
-    Ok(Response::new().add_attribute("action", "migrate"))
+    Ok(Response::new()
+        .add_attribute("action", "migrate")
+        .add_attribute("from_version", stored.version)
+        .add_attribute("to_version", CONTRACT_VERSION))
 }
 
 // ---------------------------------------------------------------------------
@@ -260,18 +304,94 @@ fn check_service_id(id: &str) -> Result<(), ContractError> {
     Ok(())
 }
 
+/// `https://host...`, or `http://` for a loopback host only (local devnets).
 fn check_url(url: &str) -> Result<(), ContractError> {
     no_pipe(url)?;
-    if url.len() > MAX_URL_LEN || !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err(ContractError::field("url"));
+    let bad = || ContractError::field("url");
+    if url.len() > MAX_URL_LEN || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(bad());
+    }
+    let (rest, plain_http) = if let Some(r) = url.strip_prefix("https://") {
+        (r, false)
+    } else if let Some(r) = url.strip_prefix("http://") {
+        (r, true)
+    } else {
+        return Err(bad());
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() {
+        return Err(bad());
+    }
+    if plain_http {
+        let host = match authority.split_once(':') {
+            Some((h, port)) => {
+                if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(bad());
+                }
+                h
+            }
+            None => authority,
+        };
+        if host != "localhost" && host != "127.0.0.1" {
+            return Err(bad());
+        }
     }
     Ok(())
+}
+
+fn check_bind_ttl(ttl: u64) -> Result<(), ContractError> {
+    if ttl == 0 || ttl > MAX_BIND_TTL_SECS {
+        return Err(ContractError::field("bind_ttl_max_secs"));
+    }
+    Ok(())
+}
+
+fn check_max_agents(max: u32) -> Result<(), ContractError> {
+    if max == 0 || max > MAX_AGENTS_LIMIT {
+        return Err(ContractError::field("max_agents_per_principal"));
+    }
+    Ok(())
+}
+
+/// Seconds to Timestamp without the overflow panic of `Timestamp::from_seconds`.
+fn timestamp(secs: u64, field: &str) -> Result<Timestamp, ContractError> {
+    secs.checked_mul(1_000_000_000)
+        .map(Timestamp::from_nanos)
+        .ok_or_else(|| ContractError::field(field))
+}
+
+/// Agent expiry must be in the future and at most MAX_AGENT_TTL_SECS ahead.
+fn agent_expiry(now: u64, expiry: u64) -> Result<Timestamp, ContractError> {
+    let max = now
+        .checked_add(MAX_AGENT_TTL_SECS)
+        .ok_or_else(|| ContractError::field("expiry"))?;
+    if expiry <= now || expiry > max {
+        return Err(ContractError::field("expiry"));
+    }
+    timestamp(expiry, "expiry")
 }
 
 fn load_principal(deps: Deps, owner: &Addr) -> Result<Principal, ContractError> {
     PRINCIPALS
         .may_load(deps.storage, owner)?
         .ok_or(ContractError::NotBound)
+}
+
+/// Like load_principal, but a principal detached from its DID counts as unbound.
+fn load_attached_principal(deps: Deps, owner: &Addr) -> Result<Principal, ContractError> {
+    let p = load_principal(deps, owner)?;
+    if p.did_hash.is_empty() {
+        return Err(ContractError::NotBound);
+    }
+    Ok(p)
+}
+
+fn only_admin(deps: Deps, sender: &Addr) -> Result<Config, ContractError> {
+    let cfg = CONFIG.load(deps.storage)?;
+    if &cfg.admin != sender {
+        return Err(ContractError::Unauthorized);
+    }
+    Ok(cfg)
 }
 
 fn load_service_as_operator(
@@ -295,6 +415,10 @@ pub fn invalid_reason(agent: &Agent, principal: Option<&Principal>, now: u64) ->
     };
     if agent.status == AgentStatus::Revoked {
         return Some("revoked");
+    }
+    if p.did_hash.is_empty() {
+        // detached from its DID: the DID now belongs to someone else, or was unbound
+        return Some("unbound");
     }
     if agent.epoch != p.revocation_epoch {
         return Some("epoch");
@@ -344,14 +468,43 @@ fn bind_principal(
     );
     verify(deps.api, &payload, &attestor_sig, cfg.attestor_pubkey.as_slice())?;
 
+    let mut resp = Response::new();
     if let Some(owner) = DID_OWNER.may_load(deps.storage, &did_hash)? {
         if owner != info.sender {
-            return Err(ContractError::DidAlreadyBound);
+            // Another address holds this DID. It may be taken over only once that
+            // binding has lapsed for longer than the grace period (lost key, or a
+            // DID squatted with a leaked attestor key).
+            if let Some(old) = PRINCIPALS.may_load(deps.storage, &owner)? {
+                if old.did_hash == did_hash {
+                    let free_at = old
+                        .attested_until
+                        .seconds()
+                        .saturating_add(DID_REBIND_GRACE_SECS);
+                    if now < free_at {
+                        return Err(ContractError::DidAlreadyBound);
+                    }
+                    resp = resp.add_event(detach_principal(
+                        deps.storage,
+                        &owner,
+                        old,
+                        &env,
+                        "rebind",
+                    )?);
+                }
+            }
         }
     }
 
-    let attested_until = Timestamp::from_seconds(expiry);
+    let attested_until = timestamp(expiry, "expiry")?;
     let principal = match PRINCIPALS.may_load(deps.storage, &info.sender)? {
+        // Detached earlier: re-attach to the new DID. The revocation epoch was
+        // bumped at detach, so agents from the old binding stay invalid.
+        Some(mut p) if p.did_hash.is_empty() => {
+            p.did_hash = did_hash.clone();
+            p.attested_until = attested_until;
+            p.created_at = env.block.time;
+            p
+        }
         Some(mut p) => {
             if p.did_hash != did_hash {
                 return Err(ContractError::AddressAlreadyBound);
@@ -373,11 +526,67 @@ fn bind_principal(
     PRINCIPALS.save(deps.storage, &info.sender, &principal)?;
     DID_OWNER.save(deps.storage, &did_hash, &info.sender)?;
 
-    Ok(Response::new().add_event(
+    Ok(resp.add_event(
         Event::new("principal_bind")
             .add_attribute("owner", info.sender)
             .add_attribute("did_hash", did_hash)
             .add_attribute("attested_until", expiry.to_string()),
+    ))
+}
+
+/// Detaches `owner` from its DID: the principal no longer maps to the DID,
+/// its revocation epoch is bumped (every agent becomes invalid) and its binding
+/// ends now. Vault (VAULT) and bond (kept on the record) stay withdrawable by
+/// `owner`; nothing is moved. The caller re-points or removes DID_OWNER.
+fn detach_principal(
+    storage: &mut dyn Storage,
+    owner: &Addr,
+    mut p: Principal,
+    env: &Env,
+    reason: &str,
+) -> Result<Event, ContractError> {
+    let did_hash = std::mem::take(&mut p.did_hash);
+    p.revocation_epoch = p
+        .revocation_epoch
+        .checked_add(1)
+        .ok_or_else(|| StdError::generic_err("epoch overflow"))?;
+    p.agent_count = 0;
+    if p.attested_until > env.block.time {
+        p.attested_until = env.block.time;
+    }
+    PRINCIPALS.save(storage, owner, &p)?;
+    Ok(Event::new("principal_detach")
+        .add_attribute("owner", owner.as_str())
+        .add_attribute("did_hash", did_hash)
+        .add_attribute("reason", reason)
+        .add_attribute("new_epoch", p.revocation_epoch.to_string()))
+}
+
+/// Admin recovery after an attestor-key compromise: frees a DID.
+fn unbind(
+    deps: DepsMut,
+    env: Env,
+    info: MessageInfo,
+    did_hash: String,
+) -> Result<Response, ContractError> {
+    only_admin(deps.as_ref(), &info.sender)?;
+    let did_hash = did_hash.to_ascii_lowercase();
+    check_hex64(&did_hash, "did_hash")?;
+    let owner = DID_OWNER
+        .may_load(deps.storage, &did_hash)?
+        .ok_or(ContractError::NotBound)?;
+    let mut resp = Response::new();
+    if let Some(p) = PRINCIPALS.may_load(deps.storage, &owner)? {
+        if p.did_hash == did_hash {
+            resp = resp.add_event(detach_principal(deps.storage, &owner, p, &env, "admin_unbind")?);
+        }
+    }
+    DID_OWNER.remove(deps.storage, &did_hash);
+    Ok(resp.add_event(
+        Event::new("principal_unbind")
+            .add_attribute("did_hash", did_hash)
+            .add_attribute("owner", owner)
+            .add_attribute("admin", info.sender),
     ))
 }
 
@@ -389,7 +598,7 @@ fn refresh_binding(
     attestor_sig: String,
 ) -> Result<Response, ContractError> {
     let cfg = CONFIG.load(deps.storage)?;
-    let mut p = load_principal(deps.as_ref(), &info.sender)?;
+    let mut p = load_attached_principal(deps.as_ref(), &info.sender)?;
     let now = env.block.time.seconds();
     check_attestation_window(&cfg, now, expiry)?;
     let payload = bind_payload(
@@ -400,7 +609,7 @@ fn refresh_binding(
         expiry,
     );
     verify(deps.api, &payload, &attestor_sig, cfg.attestor_pubkey.as_slice())?;
-    p.attested_until = Timestamp::from_seconds(expiry);
+    p.attested_until = timestamp(expiry, "expiry")?;
     PRINCIPALS.save(deps.storage, &info.sender, &p)?;
     Ok(Response::new().add_event(
         Event::new("principal_refresh")
@@ -415,7 +624,7 @@ fn set_human_cap(
     info: MessageInfo,
     daily_cap: Uint128,
 ) -> Result<Response, ContractError> {
-    let mut p = load_principal(deps.as_ref(), &info.sender)?;
+    let mut p = load_attached_principal(deps.as_ref(), &info.sender)?;
     p.human_daily_cap = daily_cap;
     PRINCIPALS.save(deps.storage, &info.sender, &p)?;
     Ok(Response::new().add_event(
@@ -435,11 +644,14 @@ fn register_agents(
     info: MessageInfo,
     agents: Vec<NewAgent>,
 ) -> Result<Response, ContractError> {
-    if agents.is_empty() || agents.len() > MAX_BATCH {
+    if agents.is_empty() {
+        return Err(ContractError::EmptyBatch);
+    }
+    if agents.len() > MAX_BATCH {
         return Err(ContractError::BatchTooLarge);
     }
     let cfg = CONFIG.load(deps.storage)?;
-    let mut p = load_principal(deps.as_ref(), &info.sender)?;
+    let mut p = load_attached_principal(deps.as_ref(), &info.sender)?;
     let now = env.block.time.seconds();
     if now >= p.attested_until.seconds() {
         return Err(ContractError::NotBound);
@@ -454,21 +666,28 @@ fn register_agents(
 
     let mut resp = Response::new();
     for a in agents {
-        let (pk, _) = parse_pubkey_hex(&a.agent_pubkey)?;
+        let (pk, pk_bytes) = parse_pubkey_hex(&a.agent_pubkey)?;
         check_label(&a.label)?;
         check_scopes(&a.scopes)?;
-        if a.expiry <= now {
-            return Err(ContractError::field("expiry"));
-        }
+        let expiry = agent_expiry(now, a.expiry)?;
         if AGENTS.has(deps.storage, &pk) {
             return Err(ContractError::AgentExists);
         }
+        // Proof of possession: the agent key signs (chain, contract, owner, pubkey),
+        // so a pubkey seen in the mempool cannot be front-run and squatted.
+        let payload = register_payload(
+            &env.block.chain_id,
+            env.contract.address.as_str(),
+            info.sender.as_str(),
+            &pk,
+        );
+        verify(deps.api, &payload, &a.sig, &pk_bytes)?;
         let agent = Agent {
             owner: info.sender.clone(),
             label: a.label,
             scopes: a.scopes,
             daily_spend_cap: a.daily_spend_cap,
-            expiry: Timestamp::from_seconds(a.expiry),
+            expiry,
             epoch: p.revocation_epoch,
             status: AgentStatus::Active,
             nonce: 0,
@@ -515,10 +734,7 @@ fn update_agent(
         agent.daily_spend_cap = cap;
     }
     if let Some(expiry) = expiry {
-        if expiry <= env.block.time.seconds() {
-            return Err(ContractError::field("expiry"));
-        }
-        agent.expiry = Timestamp::from_seconds(expiry);
+        agent.expiry = agent_expiry(env.block.time.seconds(), expiry)?;
     }
     if let Some(label) = label {
         check_label(&label)?;
@@ -534,6 +750,7 @@ fn update_agent(
 
 fn revoke_agent(
     deps: DepsMut,
+    env: Env,
     info: MessageInfo,
     agent_pubkey: String,
 ) -> Result<Response, ContractError> {
@@ -548,17 +765,23 @@ fn revoke_agent(
         return Err(ContractError::invalid("revoked"));
     }
     let mut p = load_principal(deps.as_ref(), &info.sender)?;
+    // Only revoking an agent that is usable right now costs reputation; revoking
+    // an expired, epoch-killed or unbound agent is just cleanup.
+    let counted = invalid_reason(&agent, Some(&p), env.block.time.seconds()).is_none();
     if agent.epoch == p.revocation_epoch {
         p.agent_count = p.agent_count.saturating_sub(1);
     }
-    p.revocations = p.revocations.saturating_add(1);
+    if counted {
+        p.revocations = p.revocations.saturating_add(1);
+    }
     agent.status = AgentStatus::Revoked;
     AGENTS.save(deps.storage, &pk, &agent)?;
     PRINCIPALS.save(deps.storage, &info.sender, &p)?;
     Ok(Response::new().add_event(
         Event::new("agent_revoke")
             .add_attribute("owner", info.sender)
-            .add_attribute("agent", pk),
+            .add_attribute("agent", pk)
+            .add_attribute("counted", counted.to_string()),
     ))
 }
 
@@ -586,7 +809,7 @@ fn revoke_all(deps: DepsMut, info: MessageInfo) -> Result<Response, ContractErro
 
 fn deposit(deps: DepsMut, info: MessageInfo) -> Result<Response, ContractError> {
     let cfg = CONFIG.load(deps.storage)?;
-    load_principal(deps.as_ref(), &info.sender)?;
+    load_attached_principal(deps.as_ref(), &info.sender)?;
     let amount = must_pay(&info, &cfg.denom).map_err(|_| ContractError::WrongDenom)?;
     let balance = VAULT
         .may_load(deps.storage, &info.sender)?
@@ -656,6 +879,10 @@ fn pay_signed(
     if now >= expiry {
         return Err(ContractError::IntentExpired);
     }
+    match now.checked_add(MAX_INTENT_TTL_SECS) {
+        Some(max) if expiry <= max => {}
+        _ => return Err(ContractError::field("expiry")),
+    }
     let expected = agent
         .nonce
         .checked_add(1)
@@ -705,9 +932,10 @@ fn pay_signed(
     AGENT_SPEND.save(deps.storage, (&pk, day), &agent_spent)?;
     HUMAN_SPEND.save(deps.storage, (&owner, day), &human_spent)?;
     VAULT.save(deps.storage, &owner, &vault.checked_sub(amount)?)?;
-    // Lazy pruning: drop yesterday's per-agent entry for this agent.
+    // Lazy pruning: drop yesterday's entries for this agent and this human.
     if day > 0 {
         AGENT_SPEND.remove(deps.storage, (&pk, day - 1));
+        HUMAN_SPEND.remove(deps.storage, (&owner, day - 1));
     }
 
     Ok(Response::new()
@@ -800,8 +1028,13 @@ fn submit_receipt(
     let cfg = CONFIG.load(deps.storage)?;
     load_service_as_operator(deps.as_ref(), &service_id, &info.sender)?;
     check_hex64(&merkle_root, "merkle_root")?;
-    if epoch > env.block.time.seconds() / cfg.epoch_secs {
+    // Closed epochs only: the epoch still in progress can gain more usage.
+    if epoch >= env.block.time.seconds() / cfg.epoch_secs {
         return Err(ContractError::FutureEpoch);
+    }
+    // Every human in the tree has at least one unit.
+    if humans == 0 || u64::from(humans) > total_units {
+        return Err(ContractError::field("humans"));
     }
     if RECEIPTS.has(deps.storage, (&service_id, epoch)) {
         return Err(ContractError::ReceiptExists);
@@ -832,10 +1065,7 @@ fn verify_service(
     service_id: String,
     verified: bool,
 ) -> Result<Response, ContractError> {
-    let cfg = CONFIG.load(deps.storage)?;
-    if info.sender != cfg.admin {
-        return Err(ContractError::Unauthorized);
-    }
+    only_admin(deps.as_ref(), &info.sender)?;
     let mut service = SERVICES
         .may_load(deps.storage, &service_id)?
         .ok_or(ContractError::ServiceNotFound)?;
@@ -908,7 +1138,7 @@ fn report(
 
 fn post_bond(deps: DepsMut, info: MessageInfo) -> Result<Response, ContractError> {
     let cfg = CONFIG.load(deps.storage)?;
-    let mut p = load_principal(deps.as_ref(), &info.sender)?;
+    let mut p = load_attached_principal(deps.as_ref(), &info.sender)?;
     let amount = must_pay(&info, &cfg.denom).map_err(|_| ContractError::WrongDenom)?;
     p.bond = p.bond.checked_add(amount)?;
     PRINCIPALS.save(deps.storage, &info.sender, &p)?;
@@ -954,35 +1184,65 @@ fn update_config(
     deps: DepsMut,
     info: MessageInfo,
     attestor_pubkey: Option<Binary>,
-    epoch_secs: Option<u64>,
     bind_ttl_max_secs: Option<u64>,
     max_agents_per_principal: Option<u32>,
 ) -> Result<Response, ContractError> {
-    let mut cfg = CONFIG.load(deps.storage)?;
-    if info.sender != cfg.admin {
-        return Err(ContractError::Unauthorized);
-    }
+    let mut cfg = only_admin(deps.as_ref(), &info.sender)?;
     if let Some(pk) = attestor_pubkey {
         check_pubkey_bytes(pk.as_slice())?;
         cfg.attestor_pubkey = pk;
     }
-    if let Some(e) = epoch_secs {
-        if e == 0 {
-            return Err(ContractError::field("epoch_secs"));
-        }
-        cfg.epoch_secs = e;
-    }
     if let Some(t) = bind_ttl_max_secs {
-        if t == 0 {
-            return Err(ContractError::field("bind_ttl_max_secs"));
-        }
+        check_bind_ttl(t)?;
         cfg.bind_ttl_max_secs = t;
     }
     if let Some(m) = max_agents_per_principal {
+        check_max_agents(m)?;
         cfg.max_agents_per_principal = m;
     }
     CONFIG.save(deps.storage, &cfg)?;
-    Ok(Response::new().add_event(Event::new("config").add_attribute("admin", cfg.admin)))
+    Ok(Response::new().add_event(
+        Event::new("config")
+            .add_attribute("admin", cfg.admin)
+            .add_attribute("bind_ttl_max_secs", cfg.bind_ttl_max_secs.to_string())
+            .add_attribute(
+                "max_agents_per_principal",
+                cfg.max_agents_per_principal.to_string(),
+            ),
+    ))
+}
+
+fn propose_admin(
+    deps: DepsMut,
+    info: MessageInfo,
+    new_admin: String,
+) -> Result<Response, ContractError> {
+    let cfg = only_admin(deps.as_ref(), &info.sender)?;
+    let new_admin = deps.api.addr_validate(&new_admin)?;
+    PENDING_ADMIN.save(deps.storage, &new_admin)?;
+    Ok(Response::new().add_event(
+        Event::new("admin_propose")
+            .add_attribute("admin", cfg.admin)
+            .add_attribute("pending_admin", new_admin),
+    ))
+}
+
+fn accept_admin(deps: DepsMut, info: MessageInfo) -> Result<Response, ContractError> {
+    let pending = PENDING_ADMIN
+        .may_load(deps.storage)?
+        .ok_or(ContractError::Unauthorized)?;
+    if pending != info.sender {
+        return Err(ContractError::Unauthorized);
+    }
+    let mut cfg = CONFIG.load(deps.storage)?;
+    let previous = std::mem::replace(&mut cfg.admin, pending);
+    CONFIG.save(deps.storage, &cfg)?;
+    PENDING_ADMIN.remove(deps.storage);
+    Ok(Response::new().add_event(
+        Event::new("admin_accept")
+            .add_attribute("previous_admin", previous)
+            .add_attribute("admin", cfg.admin),
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -998,6 +1258,7 @@ pub fn query(deps: Deps, env: Env, msg: QueryMsg) -> StdResult<Binary> {
             to_json_binary(&principal_view(deps, &env, &owner)?)
         }
         QueryMsg::PrincipalByDid { did_hash } => {
+            let did_hash = did_hash.to_ascii_lowercase();
             let view = match DID_OWNER.may_load(deps.storage, &did_hash)? {
                 Some(owner) => principal_view(deps, &env, &owner)?,
                 None => None,
@@ -1031,6 +1292,26 @@ pub fn query(deps: Deps, env: Env, msg: QueryMsg) -> StdResult<Binary> {
                 human_cap,
                 day,
             })
+        }
+        QueryMsg::AgentSpend { agent_pubkey, day } => {
+            let pk = agent_pubkey.to_ascii_lowercase();
+            let agent = AGENTS
+                .may_load(deps.storage, &pk)?
+                .ok_or_else(|| StdError::not_found("agent"))?;
+            let day = day.unwrap_or(env.block.time.seconds() / DAY_SECS);
+            let spent = AGENT_SPEND
+                .may_load(deps.storage, (&pk, day))?
+                .unwrap_or_default();
+            to_json_binary(&AgentSpendResponse {
+                agent_pubkey: pk,
+                owner: agent.owner.to_string(),
+                spent,
+                cap: agent.daily_spend_cap,
+                day,
+            })
+        }
+        QueryMsg::PendingAdmin {} => {
+            to_json_binary(&PENDING_ADMIN.may_load(deps.storage)?.map(|a| a.to_string()))
         }
         QueryMsg::Vault { owner } => {
             let owner = deps.api.addr_validate(&owner)?;

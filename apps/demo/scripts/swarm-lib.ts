@@ -16,6 +16,7 @@ import {
   didHash,
   generateKey,
   leafHashHex,
+  signedNewAgent,
   signPayload,
   type AgentView,
   type PrincipalView,
@@ -143,9 +144,12 @@ export async function registerAgents(
     return { label: `${o.label ?? 'swarm'}-${String(i + 1).padStart(2, '0')}`, agent_pubkey: k.pubkeyHex, private_key: k.privateKeyHex };
   });
   const expiry = Math.floor(Date.now() / 1000) + (o.days ?? 7) * DAY;
+  const reg = { chainId: await h.client.getChainId(), contract: env.PENTOS_CONTRACT, owner: h.address };
   const r = await exec(env, h, {
     register_agents: {
-      agents: keys.map((k) => ({ agent_pubkey: k.agent_pubkey, label: k.label, scopes: o.scopes, daily_spend_cap: o.capUmec, expiry })),
+      agents: keys.map((k) =>
+        signedNewAgent(k.private_key, reg, { label: k.label, scopes: o.scopes, daily_spend_cap: o.capUmec, expiry }),
+      ),
     },
   });
   if (o.file) {

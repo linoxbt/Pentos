@@ -21,7 +21,7 @@ import { DirectSecp256k1HdWallet } from '@cosmjs/proto-signing';
 import { GasPrice } from '@cosmjs/stargate';
 import { MsgExecuteContract } from 'cosmjs-types/cosmwasm/wasm/v1/tx';
 import { PentosAgent } from '@pentos/agent';
-import { bindPayload, didHash, generateKey, leafHashHex, signPayload, type Policy, type ReceiptView, type ReputationView } from '@pentos/shared';
+import { bindPayload, didHash, generateKey, leafHashHex, signedNewAgent, signPayload, type Policy, type ReceiptView, type ReputationView } from '@pentos/shared';
 import { createPentosGuard, policyHash, verifyProof, type PentosGuard } from '../src/index';
 import { pentosExpress } from '../src/adapters/express';
 import { startRedis } from './helpers';
@@ -59,10 +59,24 @@ async function freshHuman(deployer: Signer, tag: string, agents: Array<{ a: Pent
   await h.client.execute(
     h.address,
     contract,
-    { register_agents: { agents: agents.map(({ a, scopes }, i) => ({ agent_pubkey: a.pubkeyHex, label: `${tag}-${i}`, scopes, daily_spend_cap: '0', expiry: exp })) } },
+    {
+      register_agents: {
+        agents: agents.map(({ a, scopes }, i) =>
+          signedNewAgent(agentKeys.get(a)!, { chainId: env.PENTOS_CHAIN_ID, contract, owner: h.address }, { label: `${tag}-${i}`, scopes, daily_spend_cap: '0', expiry: exp }),
+        ),
+      },
+    },
     1.5,
   );
   return { ...h, did_hash };
+}
+
+/** Agent private keys, so each agent can sign its own registration (proof of possession). */
+const agentKeys = new Map<PentosAgent, string>();
+function newAgent(): PentosAgent {
+  const g = PentosAgent.generate();
+  agentKeys.set(g.agent, g.privateKeyHex);
+  return g.agent;
 }
 
 describe.skipIf(!enabled)('phase 4 on the devnet', () => {
@@ -76,10 +90,10 @@ describe.skipIf(!enabled)('phase 4 on the devnet', () => {
     min_reputation: 0,
     require_bound: true,
   };
-  const a1 = PentosAgent.generate().agent;
-  const a2 = PentosAgent.generate().agent;
-  const reader = PentosAgent.generate().agent;
-  const b1 = PentosAgent.generate().agent;
+  const a1 = newAgent();
+  const a2 = newAgent();
+  const reader = newAgent();
+  const b1 = newAgent();
   let deployer: Signer;
   let h1: Signer & { did_hash: string };
   let h2: Signer & { did_hash: string };

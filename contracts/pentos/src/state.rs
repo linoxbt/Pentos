@@ -17,7 +17,10 @@ pub struct Config {
 
 #[cw_serde]
 pub struct Principal {
-    /// sha256("pentos/did/v1|" + did), lowercase hex, 64 chars
+    /// sha256("pentos/did/v1|" + did), lowercase hex, 64 chars.
+    /// Empty once the principal is detached from its DID (another address
+    /// re-bound the DID after this binding lapsed, or the admin used Unbind).
+    /// A detached principal keeps its bond record; its vault stays in VAULT.
     pub did_hash: String,
     pub attested_until: Timestamp,
     pub revocation_epoch: u32,
@@ -85,6 +88,8 @@ pub struct Report {
 }
 
 pub const CONFIG: Item<Config> = Item::new("cfg");
+/// Two-step admin transfer: set by ProposeAdmin, consumed by AcceptAdmin.
+pub const PENDING_ADMIN: Item<Addr> = Item::new("pa");
 pub const PRINCIPALS: Map<&Addr, Principal> = Map::new("p");
 /// did_hash -> owner (one DID, one principal)
 pub const DID_OWNER: Map<&str, Addr> = Map::new("d");
