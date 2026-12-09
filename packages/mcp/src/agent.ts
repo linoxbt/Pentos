@@ -7,5 +7,7 @@ export function agentFromConfig(cfg: McpConfig): PentosAgent {
     contract: cfg.contract,
     chainId: cfg.chainId,
     relayerUrl: cfg.relayerUrl,
+    // the SDK verifies claimed service ids on-chain whenever rpc + contract are set
+    ...(cfg.verifyService !== undefined ? { verifyService: cfg.verifyService } : {}),
   });
 }

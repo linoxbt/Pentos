@@ -11,6 +11,7 @@
     "dev": "tsx watch src/index.ts",
     "test": "vitest run",
     "e2e": "PENTOS_E2E=1 vitest run test/devnet.e2e.test.ts",
+    "probe:meid": "tsx scripts/probe-meid.ts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {

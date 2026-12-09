@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
-import type { Server } from 'node:http';
+import { request as httpRequest, type Server } from 'node:http';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -9,7 +9,17 @@ import { payPayload, verifyPayload, type AgentView } from '@pentos/shared';
 import { MemoryStore, pentosGuard, RegistryCache } from '@pentos/gateway';
 import { withPentos, pentosDiscovery } from '@pentos/gateway/next';
 import { FakeChain, POLICY, view } from '../../gateway/test/helpers';
-import { createHttpServer, createPentosMcpServer, hostAllowed, loadConfig, assertHttpSafe, TOOL_NAMES } from '../src/index';
+import {
+  createHttpServer,
+  createPentosMcpServer,
+  hostAllowed,
+  httpHostPolicy,
+  loadConfig,
+  loopbackHosts,
+  assertHttpSafe,
+  readCapped,
+  TOOL_NAMES,
+} from '../src/index';
 
 const SK = '42'.repeat(32);
 const ORIGIN = 'https://ticketdrop.test';
@@ -33,6 +43,20 @@ function world() {
     return Response.json({ ok: true, echo: body, big: 'x'.repeat(Number(new URL(req.url).searchParams.get('pad') ?? 0)) }, { status: 201 });
   }, guard);
   const events = withPentos(async () => Response.json([{ id: 7 }]), guard);
+  let pulls = 0;
+  const endless = withPentos(
+    async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(ctrl) {
+            pulls++;
+            ctrl.enqueue(new Uint8Array(4096).fill(120));
+          },
+        }),
+        { headers: { 'content-type': 'text/plain' } },
+      ),
+    guard,
+  );
   const discovery = pentosDiscovery(guard);
   const payments: Array<{ to: string; amount: string; nonce: number }> = [];
 
@@ -53,6 +77,7 @@ function world() {
     if (u.pathname === '/.well-known/pentos.json' || u.pathname.startsWith('/pentos/')) {
       return u.pathname === '/.well-known/pentos.json' ? discovery() : tickets(req, undefined);
     }
+    if (u.pathname === '/events/endless') return endless(req, undefined);
     if (u.pathname.startsWith('/events')) return events(req, undefined);
     return tickets(req, undefined);
   };
@@ -72,7 +97,7 @@ function world() {
   const logs: string[] = [];
   const make = () =>
     createPentosMcpServer({ agent, allowedHosts: ['ticketdrop.test'], log: (m, d) => logs.push(`${m} ${JSON.stringify(d ?? {})}`) });
-  return { chain, agent, make, payments, logs, setView: (over: Partial<AgentView>) => chain.agents.set(agent.pubkeyHex, view(agent.pubkeyHex, over)) };
+  return { chain, agent, make, payments, logs, endlessPulls: () => pulls, setView: (over: Partial<AgentView>) => chain.agents.set(agent.pubkeyHex, view(agent.pubkeyHex, over)) };
 }
 
 async function inMemoryClient(make: () => ReturnType<typeof createPentosMcpServer>) {
@@ -155,7 +180,11 @@ describe('pentos mcp over an in-memory MCP client', () => {
     const huge = await call(c2, 'pentos_fetch', { url: `${ORIGIN}/tickets?pad=40000`, method: 'POST', body: '{}' });
     expect(huge.structuredContent).toMatchObject({ status: 201, truncated: true });
     expect(huge.structuredContent!.body.length).toBe(16 * 1024);
-    expect(huge.structuredContent!.bytes).toBeGreaterThan(40000);
+    expect(huge.structuredContent!.bytes).toBe(16 * 1024);
+    // an endless body: the tool stops reading at the cap instead of buffering forever
+    const endless = await call(c2, 'pentos_fetch', { url: `${ORIGIN}/events/endless` });
+    expect(endless.structuredContent).toMatchObject({ status: 200, truncated: true, bytes: 16 * 1024 });
+    expect(w2.endlessPulls()).toBeLessThan(10);
     for (const url of ['https://evil.test/tickets', 'https://ticketdrop.test.evil.test/', 'file:///etc/passwd', 'not a url']) {
       const r = await call(c2, 'pentos_fetch', { url });
       expect(r.isError).toBe(true);
@@ -231,6 +260,89 @@ describe('pentos mcp over Streamable HTTP', () => {
     expect((await fetch(`${base}/mcp`, { ...init, headers: { ...init.headers, authorization: 'Bearer nope' } })).status).toBe(401);
     expect((await fetch(`${base}/healthz`)).status).toBe(200);
     expect((await fetch(`${base}/other`)).status).toBe(404);
+  });
+});
+
+/** Raw HTTP POST with a chosen Host header (fetch does not let us set Host). */
+function rawPost(port: number, headers: Record<string, string>, body = '{}'): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      { host: '127.0.0.1', port, path: '/mcp', method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers } },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      },
+    );
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+const INIT = JSON.stringify({
+  jsonrpc: '2.0',
+  id: 1,
+  method: 'initialize',
+  params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '0' } },
+});
+
+describe('DNS-rebinding protection on the HTTP transport (audit S8)', () => {
+  let http: Server;
+  let port: number;
+  beforeAll(async () => {
+    const w = world();
+    http = createHttpServer(w.make, { extraHosts: ['mcp.example.com'] });
+    await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
+    port = (http.address() as AddressInfo).port;
+  });
+  afterAll(() => new Promise<void>((r) => http.close(() => r())));
+
+  it('answers loopback Host headers on its own port, and configured public hosts', async () => {
+    expect(await rawPost(port, { host: `127.0.0.1:${port}` }, INIT)).toBe(200);
+    expect(await rawPost(port, { host: `localhost:${port}` }, INIT)).toBe(200);
+    expect(await rawPost(port, { host: 'mcp.example.com' }, INIT)).toBe(200);
+  });
+
+  it('refuses a rebound Host name or another port', async () => {
+    expect(await rawPost(port, { host: `attacker.example:${port}` }, INIT)).toBe(403);
+    expect(await rawPost(port, { host: `localhost:${port + 1}` }, INIT)).toBe(403);
+    expect(await rawPost(port, { host: 'localhost' }, INIT)).toBe(403);
+  });
+
+  it('refuses a cross-site browser Origin even with a good Host', async () => {
+    expect(await rawPost(port, { host: `localhost:${port}`, origin: 'https://evil.example' }, INIT)).toBe(403);
+    expect(await rawPost(port, { host: `localhost:${port}`, origin: `http://localhost:${port}` }, INIT)).toBe(200);
+  });
+
+  it('host policy: loopback always pinned; a public bind with a token and no listed hosts relies on the token', () => {
+    const loop = loadConfig({ PENTOS_AGENT_KEY: SK });
+    expect(httpHostPolicy(loop)).toEqual({ dnsRebindingProtection: true, extraHosts: [] });
+    const pub = loadConfig({ PENTOS_AGENT_KEY: SK, HOST: '0.0.0.0', PENTOS_MCP_TOKEN: 't' });
+    expect(httpHostPolicy(pub)).toEqual({ dnsRebindingProtection: false, extraHosts: [] });
+    const named = loadConfig({ PENTOS_AGENT_KEY: SK, HOST: '0.0.0.0', PENTOS_MCP_TOKEN: 't', PENTOS_MCP_PUBLIC_HOSTS: 'MCP.example.com, mcp.example.com:443' });
+    expect(httpHostPolicy(named)).toEqual({ dnsRebindingProtection: true, extraHosts: ['mcp.example.com', 'mcp.example.com:443'] });
+    expect(loopbackHosts(8790)).toEqual(['127.0.0.1:8790', 'localhost:8790', '[::1]:8790']);
+  });
+});
+
+describe('readCapped', () => {
+  const stream = (chunks: number[]) =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          for (const n of chunks) c.enqueue(new Uint8Array(n).fill(97));
+          c.close();
+        },
+      }),
+    );
+  it('reads up to the cap and says whether there was more', async () => {
+    expect(await readCapped(stream([10, 10]), 30)).toMatchObject({ truncated: false });
+    expect((await readCapped(stream([10, 10]), 30)).bytes.length).toBe(20);
+    expect(await readCapped(stream([10, 10]), 20)).toMatchObject({ truncated: false });
+    expect(await readCapped(stream([10, 10, 1]), 20)).toMatchObject({ truncated: true });
+    const r = await readCapped(stream([15, 15]), 20);
+    expect(r).toMatchObject({ truncated: true });
+    expect(r.bytes.length).toBe(20);
+    expect(await readCapped(new Response(null), 20)).toMatchObject({ truncated: false });
   });
 });
 
