@@ -8,7 +8,6 @@
  *   pnpm devnet start && pnpm --filter @pentos/gateway e2e
  */
 import { resolve } from 'node:path';
-import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { config as loadEnv } from 'dotenv';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -20,7 +19,7 @@ import { PentosAgent, PentosError } from '@pentos/agent';
 import { bindPayload, didHash, generateKey, signedNewAgent, signPayload, type Policy } from '@pentos/shared';
 import { createPentosGuard, IoRedisStore, PolicyHashMismatchError, policyHash, type PentosGuard } from '../src/index';
 import { pentosExpress } from '../src/adapters/express';
-import { startRedis } from './helpers';
+import { startRedis, freePort } from './helpers';
 
 const enabled = process.env.PENTOS_E2E === '1';
 if (enabled) loadEnv({ path: resolve(__dirname, '../../../.env.devnet') });
@@ -113,10 +112,12 @@ describe.skipIf(!enabled)('gateway on the devnet', () => {
 
     // the operator registers the service with the policy hash
     const gw = generateKey();
+    // the SDK checks that the service is registered at the origin it calls
+    const port = await freePort();
     await operator.client.execute(
       operator.address,
       contract,
-      { register_service: { service_id: serviceId, gateway_pubkey: gw.pubkeyHex, policy_hash: policyHash(policy), url: 'http://127.0.0.1' } },
+      { register_service: { service_id: serviceId, gateway_pubkey: gw.pubkeyHex, policy_hash: policyHash(policy), url: `http://127.0.0.1:${port}` } },
       1.5,
     );
 
@@ -137,9 +138,9 @@ describe.skipIf(!enabled)('gateway on the devnet', () => {
     app.get('/events', (_req, res) => {
       res.json({ events: ['launch'] });
     });
-    server = app.listen(0);
+    server = app.listen(port, '127.0.0.1');
     await new Promise((r) => server.once('listening', r));
-    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    base = `http://127.0.0.1:${port}`;
   }, 120_000);
 
   afterAll(async () => {
