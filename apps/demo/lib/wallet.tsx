@@ -65,8 +65,18 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setWalletName(name);
   }, []);
 
-  const connect = useCallback(
-    async (p: DetectedProvider) => {
+  const clear = useCallback(() => {
+    setClient((old) => {
+      old?.disconnect();
+      return null;
+    });
+    setAddress(null);
+    setKind(null);
+    setWalletName(null);
+  }, []);
+
+  const open = useCallback(
+    async (p: DetectedProvider, reconnect: boolean) => {
       setConnecting(true);
       setError(null);
       try {
@@ -75,16 +85,23 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         last.current = p;
         await attach(p.provider.getOfflineSigner(config.chain.chainId), p.id, p.name);
       } catch (e) {
-        setError((e as Error).message);
+        if (reconnect) {
+          // the wallet switched accounts: never keep signing as the old address
+          clear();
+          last.current = null;
+          setError(`The wallet account changed and could not be reconnected: ${(e as Error).message}`);
+        } else setError((e as Error).message);
       } finally {
         setConnecting(false);
       }
     },
-    [attach],
+    [attach, clear],
   );
 
+  const connect = useCallback((p: DetectedProvider) => open(p, false), [open]);
+
   function onKeystoreChange() {
-    if (last.current) void connect(last.current);
+    if (last.current) void open(last.current, true);
   }
 
   const connectDev = useCallback(

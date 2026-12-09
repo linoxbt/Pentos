@@ -31,3 +31,31 @@ export function verifyUsageProof(p: UsageProof, onChainRoot: string, myDidHash: 
   if (root !== onChainRoot.toLowerCase()) return { ok: false, why: 'root does not match the on-chain receipt' };
   return { ok: true };
 }
+
+export type ProofCheck = { tone: 'ok' | 'neutral' | 'bad'; text: string };
+
+/**
+ * What a proof request's answer means, before any Merkle check. Only an explicit
+ * "this human had no usage in this epoch" answer is good news; a bare 404 (the
+ * gateway may have lost or never stored the epoch's leaves), other statuses and
+ * network errors are "proof unavailable", never a green result.
+ */
+export function proofResponseState(
+  status: number | 'network_error',
+  body: { error?: string } | null,
+  ctx: { epoch: number; humans: number; totalUnits: number },
+): ProofCheck | 'verify' {
+  if (status === 200) return 'verify';
+  const code = body?.error;
+  if (status === 404 && (code === 'no_usage' || code === 'not_in_epoch' || code === 'no_usage_in_epoch')) {
+    return { tone: 'ok', text: `No usage by you in epoch ${ctx.epoch} (${ctx.humans} humans, ${ctx.totalUnits} units)` };
+  }
+  if (status === 404) {
+    return {
+      tone: 'neutral',
+      text: `Proof unavailable for epoch ${ctx.epoch}: this gateway has no proof for you (${code ?? 'not found'}). Either you had no usage then, or it no longer holds that epoch's data.`,
+    };
+  }
+  if (status === 'network_error') return { tone: 'neutral', text: 'Proof unavailable: the gateway could not be reached' };
+  return { tone: 'neutral', text: `Proof unavailable: the gateway answered HTTP ${status}${code ? ` (${code})` : ''}` };
+}

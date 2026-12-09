@@ -65,7 +65,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <div className="sticky top-14 z-20 flex items-center justify-between gap-2 border-b border-line bg-surface/90 px-4 py-2.5 backdrop-blur lg:static lg:px-6 lg:py-3.5">
           <div className="flex min-w-0 items-center gap-2 text-sm">
             <span className="font-semibold text-ink">Console</span>
-            <span className="text-faint">/</span>
+            <span className="text-muted" aria-hidden>/</span>
             <span className="truncate font-mono text-[13px] text-muted">{current.label.toLowerCase()}</span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -74,7 +74,12 @@ export function Shell({ children }: { children: ReactNode }) {
               {config.chain.chainId}
             </span>
             {w.address && (
-              <button onClick={w.disconnect} className="flex items-center gap-2 whitespace-nowrap rounded-full border border-line bg-surface px-3 py-1 text-xs hover:border-line-strong" title="Disconnect">
+              <button
+                onClick={w.disconnect}
+                className="flex items-center gap-2 whitespace-nowrap rounded-full border border-line bg-surface px-3 py-1 text-xs hover:border-line-strong"
+                title={`Disconnect ${w.address}`}
+                aria-label="Disconnect wallet"
+              >
                 <span className="hidden text-muted sm:inline">{w.walletName}</span>
                 <span className="font-mono text-ink" data-testid="header-address">
                   {shortKey(w.address, 8)}

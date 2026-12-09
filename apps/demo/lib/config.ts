@@ -1,4 +1,5 @@
 import type { ChainConfig } from '@pentos/shared';
+import { explorerTxUrl } from './explorer';
 
 /**
  * Public console config. Every NEXT_PUBLIC_* value is referenced literally so
@@ -59,7 +60,7 @@ export function readConfig(e: Record<string, string | undefined> = {
 export const config = readConfig();
 
 export function txLink(hash: string, cfg: ConsoleConfig = config): string | null {
-  if (cfg.explorerTx) return cfg.explorerTx.replace('{hash}', hash);
+  if (cfg.explorerTx) return explorerTxUrl(cfg.explorerTx, hash);
   if (cfg.chain.rest) return `${cfg.chain.rest.replace(/\/$/, '')}/cosmos/tx/v1beta1/txs/${hash}`;
   return null;
 }

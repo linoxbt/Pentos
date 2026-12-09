@@ -65,7 +65,7 @@ const faqs = [
   },
   {
     q: 'What stops one person from using 50 ME IDs?',
-    a: 'Advanced ME ID is a verified identity, and the contract allows one principal per DID and one DID per address. The attestor signs each binding, and bindings expire, so they are re-checked.',
+    a: 'The attestor only signs a binding for an active ME ID that meets a minimum verification level, and the contract allows one principal per DID and one DID per address. Bindings expire, so they are re-checked. How strongly one ME ID maps to one person is up to ME ID’s own verification.',
   },
   {
     q: 'Do agents hold money or a wallet?',
@@ -81,7 +81,7 @@ const faqs = [
   },
   {
     q: 'Is it live on the ME testnet?',
-    a: 'Not yet. Everything has run end to end on a local ME Hub devnet, three times with identical results. The testnet deployment is waiting on public RPC endpoints; until then this site shows the console and TicketDrop’s Mode A.',
+    a: 'Not yet. Everything has run end to end on a local CosmWasm devnet (wasmd, with ME Hub’s address prefix and denom), three times with identical results. The testnet deployment is waiting on public RPC endpoints; until then this site shows the console, the published policy and a replay of a recorded devnet run on /live.',
   },
 ];
 
@@ -183,7 +183,7 @@ export default function Home() {
 
           <div className="mt-14 grid gap-4 text-left md:grid-cols-3">
             {[
-              { tag: 'Sybil by default', tc: 'bg-rose-500', t: 'Per-key limits reward the biggest swarm', b: 'In Mode A, one person’s 50 API keys bought all 20 tickets in 0.3 s. Nobody else got one.', bar: 'bg-rose-500' },
+              { tag: 'Sybil by default', tc: 'bg-rose-500', t: 'Per-key limits reward the biggest swarm', b: 'In Mode A, one person’s 50 API keys bought all 20 tickets in about 0.3 s. Nobody else got one.', bar: 'bg-rose-500' },
               { tag: 'Runaway spend', tc: 'bg-amber-500', t: 'Fifty agents, fifty budgets', b: 'Per-agent caps add up. Without a cap per human, 50 small allowances become one large bill.', bar: 'bg-amber-400' },
               { tag: 'No off switch', tc: 'bg-brand', t: 'Stopping a swarm takes fifty calls', b: 'Revoking keys one service at a time is slow and incomplete. The human needs one switch that works everywhere.', bar: 'bg-brand' },
             ].map((c, i) => (
@@ -335,7 +335,7 @@ export default function Home() {
               Identical results.
             </h2>
             <p className="mt-4 max-w-md text-muted">
-              The full demo ran three times in a row on a local ME Hub devnet, each with fresh humans and its own service. Every
+              The full demo ran three times in a row on a local CosmWasm devnet (wasmd with ME Hub settings), each with fresh humans and its own service. Every
               assertion passed and the outcomes matched exactly.
             </p>
             <ul className="mt-6 space-y-2 text-sm text-ink-2">

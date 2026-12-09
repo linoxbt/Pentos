@@ -4,8 +4,8 @@ import { RequireWallet } from '@/components/connect';
 import { Button, Card, ErrorLine, fmtDate, Mono, Pill, TxNotice, type TxState } from '@/components/ui';
 import { config } from '@/lib/config';
 import { execute } from '@/lib/chain';
-import { usePrincipal } from '@/lib/hooks';
-import { bindMsg, shortKey, type Attestation } from '@/lib/msgs';
+import { useAgents, usePrincipal } from '@/lib/hooks';
+import { agentStatus, bindMsg, shortKey, type Attestation } from '@/lib/msgs';
 import { useAsync } from '@/lib/use-async';
 import { useWallet } from '@/lib/wallet';
 
@@ -31,6 +31,25 @@ async function attest(address: string): Promise<MeIdCheck> {
   return { kind: 'found', att: body as Attestation };
 }
 
+/**
+ * The attestor allows a few checks a minute per address, so the ME ID check is cached:
+ * a found attestation until shortly before it expires, "no ME ID" for a minute. Errors
+ * are not cached. Refresh binding (an explicit action) always asks again.
+ */
+const attestCache = new Map<string, { at: number; v: MeIdCheck }>();
+async function attestCached(address: string, force = false): Promise<MeIdCheck> {
+  const now = Date.now();
+  const c = attestCache.get(address);
+  if (!force && c) {
+    if (c.v.kind === 'found' && c.v.att.expiry - 60 > now / 1000) return c.v;
+    if (c.v.kind === 'none' && now - c.at < 60_000) return c.v;
+  }
+  const v = await attest(address);
+  if (v.kind === 'error') attestCache.delete(address);
+  else attestCache.set(address, { at: now, v });
+  return v;
+}
+
 function BindScreen() {
   const w = useWallet();
   const principal = usePrincipal();
@@ -38,7 +57,10 @@ function BindScreen() {
   const p = principal.data;
   const live = !!p && p.bound && p.attested_until > nowSecs;
   // check the ME ID when there is no live binding; this also yields the attestation to sign
-  const check = useAsync(async () => (w.address && !principal.loading && !live ? attest(w.address) : null), [w.address, principal.loading, live, w.revision]);
+  // once per address (cached), not on every refetch: the attestor is rate limited
+  const check = useAsync(async () => (w.address && !principal.loading && !live ? attestCached(w.address) : null), [w.address, principal.loading, live]);
+  const agents = useAgents();
+  const activeAgents = agents.data ? agents.data.filter((a) => agentStatus(a) === 'active').length : null;
   const [tx, setTx] = useState<TxState>({ kind: 'idle' });
 
   async function bind(fresh: boolean) {
@@ -47,7 +69,7 @@ function BindScreen() {
     setTx({ kind: 'busy', what });
     try {
       let c = check.data;
-      if (fresh || !c || c.kind !== 'found' || c.att.expiry - 60 < Math.floor(Date.now() / 1000)) c = await attest(w.address);
+      if (fresh || !c || c.kind !== 'found' || c.att.expiry - 60 < Math.floor(Date.now() / 1000)) c = await attestCached(w.address, fresh);
       if (c.kind === 'none') throw new Error('No ME ID on this address');
       if (c.kind === 'error') throw new Error(c.message);
       const r = await execute(w.client, w.address, bindMsg(c.att, p ? { did_hash: p.did_hash, bound: p.bound } : null));
@@ -90,7 +112,7 @@ function BindScreen() {
               </div>
               <div>
                 <dt className="text-xs text-muted">Active agents</dt>
-                <dd>{p.agent_count}</dd>
+                <dd title="Registered, not revoked and not expired">{activeAgents ?? '…'}</dd>
               </div>
               <div>
                 <dt className="text-xs text-muted">Revocations</dt>

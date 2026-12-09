@@ -47,7 +47,7 @@ function AllowanceScreen() {
   const cap = BigInt(money.data?.spend.human_cap ?? principal.data.human_daily_cap ?? '0');
 
   async function submit() {
-    if (!w.client) return;
+    if (!w.client || tx.kind === 'busy') return;
     setErr(null);
     let msg: ExecuteMsg;
     let funds: string | undefined;
@@ -93,13 +93,21 @@ function AllowanceScreen() {
               {mec(spent)}
             </span>
             <span className="text-sm text-muted">
-              of <span data-testid="human-cap">{cap === 0n ? 'no cap' : `${mec(cap)} MEC`}</span>
+              {cap === 0n ? (
+                <span data-testid="human-cap" className="font-medium text-amber-800">
+                  Cap not set
+                </span>
+              ) : (
+                <>
+                  of <span data-testid="human-cap">{`${mec(cap)} MEC`}</span>
+                </>
+              )}
             </span>
           </div>
           <Bar value={Number(spent)} max={Number(cap)} label="Spent today" />
           <p className="text-xs text-muted">
             {cap === 0n
-              ? 'No shared cap: agents can pay nothing until you set one.'
+              ? 'Cap not set: payments are blocked until you set one (Change → Set cap).'
               : 'The contract refuses any payment that would pass this cap, whichever agent sends it. Resets at 00:00 UTC.'}
           </p>
         </div>
@@ -113,13 +121,15 @@ function AllowanceScreen() {
                 key={a}
                 role="tab"
                 aria-selected={action === a}
+                // switching while a tx is pending would allow a second submit of another kind
+                disabled={tx.kind === 'busy'}
                 onClick={() => {
                   setAction(a);
                   setErr(null);
                   setTx({ kind: 'idle' });
                   setAmount(a === 'cap' && cap > 0n ? mec(cap) : '');
                 }}
-                className={`min-h-10 rounded-lg text-sm ${action === a ? 'bg-surface font-medium text-ink shadow-sm ring-1 ring-line' : 'text-muted'}`}
+                className={`min-h-10 rounded-lg text-sm disabled:cursor-not-allowed disabled:opacity-60 ${action === a ? 'bg-surface font-medium text-ink shadow-sm ring-1 ring-line' : 'text-muted'}`}
               >
                 {a === 'deposit' ? 'Deposit' : a === 'withdraw' ? 'Withdraw' : 'Set cap'}
               </button>

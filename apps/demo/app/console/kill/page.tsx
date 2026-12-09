@@ -107,7 +107,12 @@ function KillScreen() {
           </Card>
         )}
         <TxNotice state={tx} />
-        {took !== null && tx.kind === 'ok' && <p className="text-xs text-muted">Confirmed on-chain {(took / 1000).toFixed(1)} s after you approved (includes wallet polling). Gateways drop these agents on the event, usually well under a second later.</p>}
+        {took !== null && tx.kind === 'ok' && (
+          <p className="text-xs text-muted">
+            Confirmed on-chain {(took / 1000).toFixed(1)} s after you pressed confirm. That includes the wallet prompt and waiting for the block, so it
+            is not the propagation time. Gateways drop these agents when they see the event, usually well under a second after the block.
+          </p>
+        )}
       </div>
     </>
   );

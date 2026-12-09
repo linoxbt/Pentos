@@ -8,7 +8,7 @@ import { config } from '@/lib/config';
 import { chain } from '@/lib/chain';
 import { usePrincipal } from '@/lib/hooks';
 import { shortKey } from '@/lib/msgs';
-import { verifyUsageProof, type UsageProof } from '@/lib/proof';
+import { proofResponseState, verifyUsageProof, type ProofCheck, type UsageProof } from '@/lib/proof';
 import { useAsync } from '@/lib/use-async';
 import { useWallet } from '@/lib/wallet';
 
@@ -45,7 +45,7 @@ function ServiceCard({ origin, didHash, epochSecs }: { origin: string; didHash: 
   }, [origin, didHash, epochSecs, revision]);
 
   const [epoch, setEpoch] = useState('');
-  const [check, setCheck] = useState<{ ok: boolean; text: string } | null>(null);
+  const [check, setCheck] = useState<ProofCheck | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function fetchProof(e: number) {
@@ -54,19 +54,25 @@ function ServiceCard({ origin, didHash, epochSecs }: { origin: string; didHash: 
     setCheck(null);
     try {
       const receipt = await chain.receipt(info.data.disc.service_id, e);
-      if (!receipt) return setCheck({ ok: false, text: `No receipt on-chain for epoch ${e}` });
-      const res = await fetch(`${origin}/pentos/v1/proof/${e}/${didHash}`);
-      if (res.status === 404) return setCheck({ ok: true, text: `No usage by you in epoch ${e} (${receipt.humans} humans, ${receipt.total_units} units)` });
-      if (!res.ok) return setCheck({ ok: false, text: `Gateway answered HTTP ${res.status}` });
+      if (!receipt) return setCheck({ tone: 'neutral', text: `No receipt on-chain for epoch ${e}` });
+      let res: Response;
+      try {
+        res = await fetch(`${origin}/pentos/v1/proof/${e}/${didHash}`);
+      } catch {
+        return setCheck({ tone: 'neutral', text: 'Proof unavailable: the gateway could not be reached' });
+      }
+      const body = res.ok ? null : ((await res.json().catch(() => null)) as { error?: string } | null);
+      const state = proofResponseState(res.status, body, { epoch: e, humans: receipt.humans, totalUnits: receipt.total_units });
+      if (state !== 'verify') return setCheck(state);
       const proof = (await res.json()) as UsageProof;
       const v = verifyUsageProof(proof, receipt.merkle_root, didHash);
       setCheck(
         v.ok
-          ? { ok: true, text: `Verified: ${proof.units} units in epoch ${e}, proven against the on-chain root ${shortKey(receipt.merkle_root, 6)}` }
-          : { ok: false, text: `Proof rejected: ${v.why}` },
+          ? { tone: 'ok', text: `Verified: ${proof.units} units in epoch ${e}, proven against the on-chain root ${shortKey(receipt.merkle_root, 6)}` }
+          : { tone: 'bad', text: `Proof rejected: ${v.why}` },
       );
     } catch (err) {
-      setCheck({ ok: false, text: (err as Error).message });
+      setCheck({ tone: 'neutral', text: `Proof unavailable: ${(err as Error).message}` });
     } finally {
       setBusy(false);
     }
@@ -134,7 +140,11 @@ function ServiceCard({ origin, didHash, epochSecs }: { origin: string; didHash: 
             </Button>
           </form>
           {check && (
-            <p className={`text-sm ${check.ok ? 'text-emerald-600' : 'text-rose-600'}`} data-testid="proof-result">
+            <p
+              className={`text-sm ${check.tone === 'ok' ? 'text-emerald-700' : check.tone === 'bad' ? 'text-rose-700' : 'text-ink-2'}`}
+              data-testid="proof-result"
+              data-tone={check.tone}
+            >
               {check.text}
             </p>
           )}
@@ -171,7 +181,11 @@ function UsageScreen() {
           <Stat label="Score" value={<span data-testid="rep-score">{r?.score ?? '…'}</span>} sub="0 to 1000" />
           <Stat label="Tenure" value={r ? `${r.tenure_days} d` : '…'} />
           <Stat label="Reports against you" value={r?.reports_against ?? '…'} sub="from verified services" />
-          <Stat label="Kill switch uses" value={r?.revocations ?? '…'} />
+          <Stat
+            label="Revocations"
+            value={<span title="Each counted revocation lowers your score by 20">{r?.revocations ?? '…'}</span>}
+            sub="RevokeAll and revoking active agents: −20 each"
+          />
         </div>
         <ErrorLine error={rep.error} />
       </Card>

@@ -59,7 +59,9 @@ export function expiryFromDays(days: number, nowSecs: number): number {
 export function checkLabel(label: string): string {
   const l = label.trim();
   if (!l) throw new InputError('label', 'Give the agent a label');
-  if (l.length > MAX_LABEL) throw new InputError('label', `Label is at most ${MAX_LABEL} characters`);
+  // the contract rejects "|" in any stored field (PipeInField) and counts characters, not UTF-16 units
+  if (l.includes('|')) throw new InputError('label', 'Labels cannot contain the | character');
+  if ([...l].length > MAX_LABEL) throw new InputError('label', `Label is at most ${MAX_LABEL} characters`);
   return l;
 }
 
