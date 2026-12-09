@@ -54,6 +54,10 @@ pub struct Agent {
     /// last used payment nonce (next valid nonce is nonce + 1)
     pub nonce: u64,
     pub created_at: Timestamp,
+    /// the owner's DID at registration, so reports reach the human even after
+    /// the address is detached. Empty for agents stored before 0.3.0.
+    #[serde(default)]
+    pub did_hash: String,
 }
 
 #[cw_serde]
@@ -106,7 +110,23 @@ pub const SERVICES: Map<&str, Service> = Map::new("s");
 pub const RECEIPTS: Map<(&str, u64), Receipt> = Map::new("r");
 pub const REPORTS: Map<u64, Report> = Map::new("rp");
 pub const REPORT_SEQ: Item<u64> = Item::new("rps");
-/// Reputation strikes per owner: at most one per (verified service, owner, UTC day).
+/// Before 0.3.0: report strikes per owner address. Read only by migrate.
 pub const REPORTS_AGAINST: Map<&Addr, u32> = Map::new("ra");
-/// (service_id, owner, utc_day) -> () once a strike was counted.
-pub const REPORT_STRIKES: Map<(&str, &Addr, u64), ()> = Map::new("rs");
+
+/// Reputation facts kept per DID, so they follow the human across addresses
+/// (spec 3.2 rule 1): re-binding the DID from another address keeps them.
+#[cw_serde]
+pub struct DidRecord {
+    /// first time any address bound this DID (tenure)
+    pub first_bound: Timestamp,
+    /// counted revocations (RevokeAgent of a usable agent, RevokeAll)
+    pub revocations: u32,
+    /// counted reports: at most one per (verified service, DID, UTC day)
+    pub reports_against: u32,
+}
+pub const DID_REP: Map<&str, DidRecord> = Map::new("dr");
+/// (service_id, did_hash, utc_day) -> () once a strike was counted.
+pub const DID_STRIKES: Map<(&str, &str, u64), ()> = Map::new("ds");
+/// (did_hash, address) -> () for addresses the admin unbound from a DID: they
+/// cannot bind that DID again, even with an attestation that has not expired.
+pub const UNBOUND_FROM: Map<(&str, &Addr), ()> = Map::new("ub");

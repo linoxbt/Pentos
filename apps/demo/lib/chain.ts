@@ -111,6 +111,7 @@ export const FRIENDLY: Partial<Record<string, string>> = {
   InvalidSignature: 'The attestation signature did not verify; check the attestor and contract match',
   AttestationExpired: 'The ME ID check expired; try again',
   DidAlreadyBound: 'This ME ID is already bound to another address',
+  DidUnbound: 'The admin unbound this wallet from that ME ID; bind it from another wallet',
   AddressAlreadyBound: 'This address is already bound to a different ME ID',
   NotBound: 'Bind your ME ID first',
   AgentExists: 'One of these agent keys is already registered',

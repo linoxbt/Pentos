@@ -951,7 +951,8 @@ fn did_rebind_after_lapse_detaches_the_old_principal() {
     for i in 0..3 {
         let a = s.agent(i);
         assert!(!a.valid);
-        assert_eq!(a.reason.as_deref(), Some("unbound"));
+        // detaching bumped the epoch: a hard refusal, even where require_bound is off
+        assert_eq!(a.reason.as_deref(), Some("epoch"));
         assert_eq!(a.did_hash, "");
     }
     assert_eq!(s.reputation(&human).score, 0);
@@ -1024,9 +1025,9 @@ fn admin_unbind_frees_a_did() {
     let p = s.principal(&human).unwrap();
     assert_eq!(p.did_hash, "");
     assert!(!p.bound);
-    assert_eq!(s.agent(0).reason.as_deref(), Some("unbound"));
+    assert_eq!(s.agent(0).reason.as_deref(), Some("epoch"));
     let msg = s.pay_msg(0, &merchant, 1_000, 1);
-    assert_eq!(s.exec(&relayer, &msg, &[]).unwrap_err(), ContractError::invalid("unbound"));
+    assert_eq!(s.exec(&relayer, &msg, &[]).unwrap_err(), ContractError::invalid("epoch"));
 
     // the DID can be bound again right away, by the rightful human's new address
     let msg = s.bind_msg_with(&s.attestor.clone(), &human2, "did:me:alice", s.now() + DAY);
@@ -1490,4 +1491,117 @@ fn service_urls_must_be_https_except_on_loopback() {
     // UpdatePolicy applies the same rule
     let upd = ExecuteMsg::UpdatePolicy { service_id: "svc-ok-0".into(), policy_hash: "cd".repeat(32), gateway_pubkey: None, url: Some("http://example.com".into()) };
     assert_eq!(s.exec(&op, &upd, &[]).unwrap_err(), ContractError::field("url"));
+}
+
+// ---------------------------------------------------------------------------
+// 0.3.0: reputation follows the DID, Unbind sticks, re-verification
+// ---------------------------------------------------------------------------
+
+/// A human whose ME ID resolves to two addresses (main + sub-account) cannot
+/// wash a bad reputation by letting the binding lapse and re-binding the DID
+/// from the other address.
+#[test]
+fn reputation_follows_the_did_across_addresses() {
+    let mut s = Suite::new();
+    let (human, human2) = (s.human.clone(), s.human2.clone());
+    s.register_service("ticketdrop-demo");
+    s.verify_service("ticketdrop-demo");
+
+    let msg = s.bind_msg_with(&s.attestor.clone(), &human, "did:me:alice", s.now() + 60);
+    s.exec(&human, &msg, &[]).unwrap();
+    s.register(&human, 0..1, &["api:read"], 0);
+    for _ in 0..6 {
+        let m = s.bind_msg_with(&s.attestor.clone(), &human, "did:me:alice", s.now() + 2 * DAY);
+        s.exec(&human, &m, &[]).unwrap();
+        s.report("ticketdrop-demo", 0);
+        s.advance(DAY);
+    }
+    s.exec(&human, &ExecuteMsg::RevokeAll {}, &[]).unwrap();
+    let before = s.reputation(&human);
+    assert_eq!((before.reports_against, before.revocations, before.score), (6, 1, 0));
+
+    // lapse + grace, then the same DID from the other address
+    s.advance(3 * DAY);
+    let msg = s.bind_msg_with(&s.attestor.clone(), &human2, "did:me:alice", s.now() + 7 * DAY);
+    s.exec(&human2, &msg, &[]).unwrap();
+
+    let after = s.reputation(&human2);
+    assert_eq!(after.reports_against, 6, "reports stay with the DID");
+    assert_eq!(after.revocations, 1, "revocations stay with the DID");
+    assert!(after.tenure_days >= 9, "tenure counts from the DID's first binding");
+    assert_eq!(after.score, 0);
+    let by_did: Option<PrincipalView> = s.q(&QueryMsg::PrincipalByDid { did_hash: did_hash("did:me:alice") });
+    assert_eq!(by_did.unwrap().revocations, 1);
+    // the detached address has no reputation of its own any more
+    let old = s.reputation(&human);
+    assert_eq!((old.bound, old.score), (false, 0));
+}
+
+/// Reports on an agent registered by an address that later lost the DID still
+/// reach the DID (the agent remembers it).
+#[test]
+fn a_report_reaches_the_did_after_the_owner_is_detached() {
+    let mut s = Suite::new();
+    let (admin, human, human2) = (s.admin.clone(), s.human.clone(), s.human2.clone());
+    s.register_service("ticketdrop-demo");
+    s.verify_service("ticketdrop-demo");
+    s.bind(&human, "did:me:alice");
+    s.register(&human, 0..1, &["api:read"], 0);
+    s.exec(&admin, &ExecuteMsg::Unbind { did_hash: did_hash("did:me:alice") }, &[]).unwrap();
+    let msg = s.bind_msg_with(&s.attestor.clone(), &human2, "did:me:alice", s.now() + DAY);
+    s.exec(&human2, &msg, &[]).unwrap();
+    let res = s.report("ticketdrop-demo", 0);
+    assert!(res.events.iter().any(|e| e.attributes.iter().any(|a| a.key == "counted" && a.value == "true")));
+    assert_eq!(s.reputation(&human2).reports_against, 1);
+}
+
+/// The address the admin unbound cannot get the DID back by replaying its
+/// still-valid attestation.
+#[test]
+fn admin_unbind_cannot_be_undone_by_replaying_the_attestation() {
+    let mut s = Suite::new();
+    let (admin, human, human2) = (s.admin.clone(), s.human.clone(), s.human2.clone());
+    let msg = s.bind_msg_with(&s.attestor.clone(), &human, "did:me:alice", s.now() + 7 * DAY);
+    s.exec(&human, &msg, &[]).unwrap();
+    s.exec(&admin, &ExecuteMsg::Unbind { did_hash: did_hash("did:me:alice") }, &[]).unwrap();
+    assert_eq!(s.exec(&human, &msg, &[]).unwrap_err(), ContractError::DidUnbound);
+    let fresh = s.bind_msg_with(&s.attestor.clone(), &human, "did:me:alice", s.now() + DAY);
+    assert_eq!(s.exec(&human, &fresh, &[]).unwrap_err(), ContractError::DidUnbound);
+    // the rightful human binds from their own address
+    let other = s.bind_msg_with(&s.attestor.clone(), &human2, "did:me:alice", s.now() + DAY);
+    s.exec(&human2, &other, &[]).unwrap();
+    assert_eq!(s.principal(&human2).unwrap().did_hash, did_hash("did:me:alice"));
+}
+
+/// A verified service that swaps its gateway key or URL is unverified until
+/// the admin checks it again, so its reports stop counting.
+#[test]
+fn a_new_gateway_key_or_url_needs_reverification() {
+    let mut s = Suite::new();
+    let human = s.human.clone();
+    let op = s.operator.clone();
+    s.bind(&human, "did:me:alice");
+    s.register(&human, 0..1, &["api:read"], 0);
+    s.register_service("ticketdrop-demo");
+    s.verify_service("ticketdrop-demo");
+    let svc = |s: &Suite| -> pentos::state::Service {
+        s.q::<Option<pentos::state::Service>>(&QueryMsg::Service { service_id: "ticketdrop-demo".into() }).unwrap()
+    };
+
+    // a new policy alone keeps the verification
+    let same = ExecuteMsg::UpdatePolicy { service_id: "ticketdrop-demo".into(), policy_hash: "01".repeat(32), gateway_pubkey: Some(pubkey_hex(&key(9))), url: Some("https://demo.pentos.xyz".into()) };
+    s.exec(&op, &same, &[]).unwrap();
+    assert!(svc(&s).verified);
+
+    let new_key = ExecuteMsg::UpdatePolicy { service_id: "ticketdrop-demo".into(), policy_hash: "02".repeat(32), gateway_pubkey: Some(pubkey_hex(&key(7))), url: None };
+    s.exec(&op, &new_key, &[]).unwrap();
+    assert!(!svc(&s).verified);
+    let res = s.report("ticketdrop-demo", 0);
+    assert!(res.events.iter().any(|e| e.attributes.iter().any(|a| a.key == "counted" && a.value == "false")));
+    assert_eq!(s.reputation(&human).reports_against, 0);
+
+    s.verify_service("ticketdrop-demo");
+    let new_url = ExecuteMsg::UpdatePolicy { service_id: "ticketdrop-demo".into(), policy_hash: "03".repeat(32), gateway_pubkey: None, url: Some("https://evil.example".into()) };
+    s.exec(&op, &new_url, &[]).unwrap();
+    assert!(!svc(&s).verified);
 }

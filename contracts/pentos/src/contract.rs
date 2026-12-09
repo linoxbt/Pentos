@@ -18,7 +18,7 @@ use crate::sig::{bind_payload, pay_payload, register_payload, verify};
 use crate::state::{
     Agent, AgentStatus, Config, Principal, Receipt, Report, Service, AGENTS, AGENT_SPEND, CONFIG,
     DAY_SECS, DID_OWNER, HUMAN_SPEND, OWNER_AGENTS, PENDING_ADMIN, PRINCIPALS, RECEIPTS, REPORTS,
-    REPORTS_AGAINST, REPORT_SEQ, REPORT_STRIKES, SERVICES, VAULT,
+    REPORTS_AGAINST, REPORT_SEQ, SERVICES, VAULT, DID_REP, DID_STRIKES, UNBOUND_FROM, DidRecord,
 };
 
 const CONTRACT_NAME: &str = "crates.io:pentos";
@@ -216,9 +216,32 @@ pub fn migrate(deps: DepsMut, _env: Env, _msg: MigrateMsg) -> Result<Response, C
             reason: format!("downgrade from {} to {CONTRACT_VERSION}", stored.version),
         });
     }
+    // 0.3.0 keeps reputation per DID. Carry the per-address facts of every
+    // bound principal over once. One pass over PRINCIPALS: run it while the
+    // principal set is small enough for one transaction.
+    let mut carried = 0u32;
+    if from < vec![0, 3, 0] {
+        let bound: Vec<(Addr, Principal)> = PRINCIPALS
+            .range(deps.storage, None, None, Order::Ascending)
+            .collect::<StdResult<_>>()?;
+        for (owner, p) in bound {
+            if p.did_hash.is_empty() || DID_REP.has(deps.storage, &p.did_hash) {
+                continue;
+            }
+            let reports_against = REPORTS_AGAINST.may_load(deps.storage, &owner)?.unwrap_or_default();
+            let rec = DidRecord {
+                first_bound: p.created_at,
+                revocations: p.revocations,
+                reports_against,
+            };
+            DID_REP.save(deps.storage, &p.did_hash, &rec)?;
+            carried += 1;
+        }
+    }
     set_contract_version(deps.storage, CONTRACT_NAME, CONTRACT_VERSION)?;
     Ok(Response::new()
         .add_attribute("action", "migrate")
+        .add_attribute("did_records_carried", carried.to_string())
         .add_attribute("from_version", stored.version)
         .add_attribute("to_version", CONTRACT_VERSION))
 }
@@ -416,15 +439,18 @@ pub fn invalid_reason(agent: &Agent, principal: Option<&Principal>, now: u64) ->
     if agent.status == AgentStatus::Revoked {
         return Some("revoked");
     }
-    if p.did_hash.is_empty() {
-        // detached from its DID: the DID now belongs to someone else, or was unbound
-        return Some("unbound");
-    }
+    // Hard reasons first, so gateways that accept lapsed bindings (require_bound
+    // false) still refuse these. Detaching bumps the epoch, so every agent of a
+    // detached principal reports "epoch".
     if agent.epoch != p.revocation_epoch {
         return Some("epoch");
     }
     if now >= agent.expiry.seconds() {
         return Some("expired");
+    }
+    if p.did_hash.is_empty() {
+        // detached from its DID (defensive: detaching already moved the epoch)
+        return Some("epoch");
     }
     if now >= p.attested_until.seconds() {
         return Some("unbound");
@@ -467,6 +493,9 @@ fn bind_principal(
         expiry,
     );
     verify(deps.api, &payload, &attestor_sig, cfg.attestor_pubkey.as_slice())?;
+    if UNBOUND_FROM.has(deps.storage, (did_hash.as_str(), &info.sender)) {
+        return Err(ContractError::DidUnbound);
+    }
 
     let mut resp = Response::new();
     if let Some(owner) = DID_OWNER.may_load(deps.storage, &did_hash)? {
@@ -525,6 +554,14 @@ fn bind_principal(
     };
     PRINCIPALS.save(deps.storage, &info.sender, &principal)?;
     DID_OWNER.save(deps.storage, &did_hash, &info.sender)?;
+    if !DID_REP.has(deps.storage, &did_hash) {
+        let rec = DidRecord {
+            first_bound: env.block.time,
+            revocations: 0,
+            reports_against: 0,
+        };
+        DID_REP.save(deps.storage, &did_hash, &rec)?;
+    }
 
     Ok(resp.add_event(
         Event::new("principal_bind")
@@ -582,6 +619,8 @@ fn unbind(
         }
     }
     DID_OWNER.remove(deps.storage, &did_hash);
+    // the unbound address must not get the DID back by replaying its attestation
+    UNBOUND_FROM.save(deps.storage, (did_hash.as_str(), &owner), &())?;
     Ok(resp.add_event(
         Event::new("principal_unbind")
             .add_attribute("did_hash", did_hash)
@@ -692,6 +731,7 @@ fn register_agents(
             status: AgentStatus::Active,
             nonce: 0,
             created_at: env.block.time,
+            did_hash: p.did_hash.clone(),
         };
         AGENTS.save(deps.storage, &pk, &agent)?;
         OWNER_AGENTS.save(deps.storage, (&info.sender, &pk), &())?;
@@ -773,6 +813,7 @@ fn revoke_agent(
     }
     if counted {
         p.revocations = p.revocations.saturating_add(1);
+        bump_did(deps.storage, &p.did_hash, |r| r.revocations = r.revocations.saturating_add(1))?;
     }
     agent.status = AgentStatus::Revoked;
     AGENTS.save(deps.storage, &pk, &agent)?;
@@ -792,6 +833,7 @@ fn revoke_all(deps: DepsMut, info: MessageInfo) -> Result<Response, ContractErro
         .checked_add(1)
         .ok_or_else(|| StdError::generic_err("epoch overflow"))?;
     p.revocations = p.revocations.saturating_add(1);
+    bump_did(deps.storage, &p.did_hash, |r| r.revocations = r.revocations.saturating_add(1))?;
     // Every agent registered before this point is now invalid ("epoch"), so the
     // active count starts again from zero and the human can register a fresh set.
     p.agent_count = 0;
@@ -999,18 +1041,28 @@ fn update_policy(
     let mut service = load_service_as_operator(deps.as_ref(), &service_id, &info.sender)?;
     check_hex64(&policy_hash, "policy_hash")?;
     service.policy_hash = policy_hash;
+    // The admin verified a gateway key and URL; a new key or URL needs a new
+    // verification before its reports count against anyone's reputation.
+    let mut reverify = false;
     if let Some(gw) = gateway_pubkey {
-        service.gateway_pubkey = parse_pubkey_hex(&gw)?.0;
+        let gw = parse_pubkey_hex(&gw)?.0;
+        reverify |= gw != service.gateway_pubkey;
+        service.gateway_pubkey = gw;
     }
     if let Some(url) = url {
         check_url(&url)?;
+        reverify |= url != service.url;
         service.url = url;
+    }
+    if reverify {
+        service.verified = false;
     }
     SERVICES.save(deps.storage, &service_id, &service)?;
     Ok(Response::new().add_event(
         Event::new("policy_update")
             .add_attribute("service_id", service_id)
-            .add_attribute("policy_hash", service.policy_hash),
+            .add_attribute("policy_hash", service.policy_hash)
+            .add_attribute("verified", service.verified.to_string()),
     ))
 }
 
@@ -1108,17 +1160,27 @@ fn report(
     )?;
 
     // Anti-griefing: a report costs reputation only when the service is
-    // verified by the admin, and at most once per (service, owner, UTC day).
-    let day = env.block.time.seconds() / DAY_SECS;
-    let strike_key = (service_id.as_str(), &agent.owner, day);
-    let counted = service.verified && !REPORT_STRIKES.has(deps.storage, strike_key);
-    if counted {
-        REPORT_STRIKES.save(deps.storage, strike_key, &())?;
-        let against = REPORTS_AGAINST
+    // verified by the admin, and at most once per (service, DID, UTC day).
+    // The strike lands on the human's DID, wherever the DID is bound now.
+    let did_hash = if agent.did_hash.is_empty() {
+        // agents stored before 0.3.0: the owner's current DID
+        PRINCIPALS
             .may_load(deps.storage, &agent.owner)?
+            .map(|p| p.did_hash)
             .unwrap_or_default()
-            .saturating_add(1);
-        REPORTS_AGAINST.save(deps.storage, &agent.owner, &against)?;
+    } else {
+        agent.did_hash.clone()
+    };
+    let day = env.block.time.seconds() / DAY_SECS;
+    let strike_key = (service_id.as_str(), did_hash.as_str(), day);
+    let counted = service.verified
+        && !did_hash.is_empty()
+        && !DID_STRIKES.has(deps.storage, strike_key);
+    if counted {
+        DID_STRIKES.save(deps.storage, strike_key, &())?;
+        bump_did(deps.storage, &did_hash, |r| {
+            r.reports_against = r.reports_against.saturating_add(1)
+        })?;
     }
 
     Ok(Response::new().add_event(
@@ -1332,7 +1394,15 @@ pub fn query(deps: Deps, env: Env, msg: QueryMsg) -> StdResult<Binary> {
 
 fn principal_view(deps: Deps, env: &Env, owner: &Addr) -> StdResult<Option<PrincipalView>> {
     let now = env.block.time.seconds();
-    Ok(PRINCIPALS.may_load(deps.storage, owner)?.map(|p| PrincipalView {
+    let Some(p) = PRINCIPALS.may_load(deps.storage, owner)? else {
+        return Ok(None);
+    };
+    // revocations follow the DID; a detached address shows its own history
+    let revocations = match DID_REP.may_load(deps.storage, &p.did_hash)? {
+        Some(r) if !p.did_hash.is_empty() => r.revocations,
+        _ => p.revocations,
+    };
+    Ok(Some(PrincipalView {
         owner: owner.to_string(),
         bound: now < p.attested_until.seconds(),
         did_hash: p.did_hash,
@@ -1341,7 +1411,7 @@ fn principal_view(deps: Deps, env: &Env, owner: &Addr) -> StdResult<Option<Princ
         human_daily_cap: p.human_daily_cap,
         bond: p.bond,
         created_at: p.created_at.seconds(),
-        revocations: p.revocations,
+        revocations,
         agent_count: p.agent_count,
     }))
 }
@@ -1391,30 +1461,55 @@ fn agents_of(
         .collect()
 }
 
+/// Reputation of the human behind `owner`: the facts are kept per DID, so a
+/// new address bound to the same DID inherits them. An address with no DID
+/// (never bound, or detached) has no reputation.
 fn reputation_view(deps: Deps, env: &Env, owner: &Addr) -> StdResult<ReputationView> {
     let now = env.block.time.seconds();
-    let reports_against = REPORTS_AGAINST
-        .may_load(deps.storage, owner)?
-        .unwrap_or_default();
-    let view = match PRINCIPALS.may_load(deps.storage, owner)? {
-        Some(p) => {
-            let tenure_days = now.saturating_sub(p.created_at.seconds()) / DAY_SECS;
-            let bound = now < p.attested_until.seconds();
-            ReputationView {
-                tenure_days,
-                reports_against,
-                revocations: p.revocations,
-                bound,
-                score: reputation::score(tenure_days, reports_against, p.revocations, bound),
-            }
-        }
-        None => ReputationView {
-            tenure_days: 0,
-            reports_against,
-            revocations: 0,
-            bound: false,
-            score: 0,
-        },
+    let none = ReputationView {
+        tenure_days: 0,
+        reports_against: 0,
+        revocations: 0,
+        bound: false,
+        score: 0,
     };
-    Ok(view)
+    let Some(p) = PRINCIPALS.may_load(deps.storage, owner)? else {
+        return Ok(none);
+    };
+    if p.did_hash.is_empty() {
+        return Ok(none);
+    }
+    let rec = DID_REP
+        .may_load(deps.storage, &p.did_hash)?
+        .unwrap_or(DidRecord {
+            first_bound: p.created_at,
+            revocations: p.revocations,
+            reports_against: 0,
+        });
+    let tenure_days = now.saturating_sub(rec.first_bound.seconds()) / DAY_SECS;
+    let bound = now < p.attested_until.seconds();
+    Ok(ReputationView {
+        tenure_days,
+        reports_against: rec.reports_against,
+        revocations: rec.revocations,
+        bound,
+        score: reputation::score(tenure_days, rec.reports_against, rec.revocations, bound),
+    })
+}
+
+/// Applies `f` to the DID's reputation record. No-op for an empty DID (a
+/// detached principal has no DID to charge).
+fn bump_did(
+    storage: &mut dyn Storage,
+    did_hash: &str,
+    f: impl FnOnce(&mut DidRecord),
+) -> StdResult<()> {
+    if did_hash.is_empty() {
+        return Ok(());
+    }
+    let mut rec = DID_REP.may_load(storage, did_hash)?.ok_or_else(|| {
+        StdError::generic_err("missing DID reputation record")
+    })?;
+    f(&mut rec);
+    DID_REP.save(storage, did_hash, &rec)
 }

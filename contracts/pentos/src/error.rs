@@ -23,6 +23,11 @@ pub enum ContractError {
     #[error("DidAlreadyBound")]
     DidAlreadyBound,
 
+    /// The admin unbound this address from this DID (Unbind); it cannot bind
+    /// the DID again. Added in 0.3.0.
+    #[error("DidUnbound")]
+    DidUnbound,
+
     /// The sender is already bound to a different DID. Not in spec 8.8; added
     /// so one address can never hold two DIDs.
     #[error("AddressAlreadyBound")]
