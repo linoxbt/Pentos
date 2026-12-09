@@ -95,6 +95,7 @@ cmd_init() {
     echo "PENTOS_CODE_ID="
     echo "ATTESTOR_PRIVATE_KEY=$(node -e 'console.log(JSON.parse(process.argv[1]).private_key_hex)' "$attestor")"
     echo "PENTOS_DID_SOURCE=stub"
+    echo "PENTOS_DID_STUB=1"
     cat "$ENV_OUT.tmp"
   } >"$ENV_OUT"
   rm -f "$ENV_OUT.tmp"

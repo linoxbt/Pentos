@@ -37,6 +37,7 @@
     "start:http": "tsx src/serve-http.ts",
     "start:dist": "node dist/stdio.js",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "prepare": "node build.mjs"
   }
 }
