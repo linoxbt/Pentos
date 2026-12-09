@@ -216,6 +216,7 @@ export class PentosGuard {
   private readonly docsUrl: string;
   /** built proof trees by epoch, most recently used last */
   private readonly proofIndexes = new Map<number, ProofIndex>();
+  private readonly proofBuilds = new Map<number, Promise<ProofIndex | null>>();
   private store?: PentosStore;
   private gatewayPubkey = '';
   private service?: ServiceView;
@@ -598,24 +599,57 @@ export class PentosGuard {
 
   /**
    * GET /pentos/v1/proof/{epoch}/{did_hash} body, or null when there is no such
-   * proof. Throws when the store cannot be read. Stored leaves never change, so
-   * the built tree is cached per epoch (a few recent epochs).
+   * proof. Throws when the store cannot be read. The endpoint is public, so an
+   * epoch's tree is built once: every human's proof is then kept in the store
+   * (30 days, like the leaves), and later requests on any instance are one small
+   * read. A few recent epochs also stay built in memory.
    */
   async proof(epoch: number, didHash: string): Promise<UsageProof | null> {
     await this.ready();
-    let idx = this.proofIndexes.get(epoch);
-    if (!idx) {
+    const did = didHash.toLowerCase();
+    const mem = this.proofIndexes.get(epoch);
+    if (mem) {
+      this.proofIndexes.delete(epoch); // most recently used last
+      this.proofIndexes.set(epoch, mem);
+      return mem.get(did);
+    }
+    const kept = await this.store!.get(this.proofKey(epoch, did));
+    if (kept) return JSON.parse(kept) as UsageProof;
+    if ((await this.store!.get(this.proofsBuiltKey(epoch))) !== null) return null; // built: not in this epoch
+    const idx = await this.buildProofs(epoch);
+    return idx ? idx.get(did) : null;
+  }
+
+  private proofKey(epoch: number, did: string) {
+    return `pentos:pf:${this.serviceId}:${epoch}:${did}`;
+  }
+  private proofsBuiltKey(epoch: number) {
+    return `pentos:pb:${this.serviceId}:${epoch}`;
+  }
+
+  /** Build an epoch's tree once per instance at a time, and keep every proof in the store. */
+  private buildProofs(epoch: number): Promise<ProofIndex | null> {
+    const running = this.proofBuilds.get(epoch);
+    if (running) return running;
+    const p = (async () => {
       const raw = await this.store!.get(this.leavesKey(epoch));
       if (!raw) return null;
-      idx = new ProofIndex(JSON.parse(raw) as ReceiptLeaf[], epoch);
+      const leaves = JSON.parse(raw) as ReceiptLeaf[];
+      const idx = new ProofIndex(leaves, epoch);
       this.proofIndexes.set(epoch, idx);
       while (this.proofIndexes.size > 8) this.proofIndexes.delete(this.proofIndexes.keys().next().value!);
-    } else {
-      // most recently used last
-      this.proofIndexes.delete(epoch);
-      this.proofIndexes.set(epoch, idx);
-    }
-    return idx.get(didHash.toLowerCase());
+      void (async () => {
+        for (let i = 0; i < leaves.length; i += 64) {
+          await Promise.all(
+            leaves.slice(i, i + 64).map((l) => this.store!.put(this.proofKey(epoch, l.did_hash), JSON.stringify(idx.get(l.did_hash)), 30 * DAY)),
+          );
+        }
+        await this.store!.put(this.proofsBuiltKey(epoch), '1', 30 * DAY);
+      })().catch((err) => this.log.warn({ epoch, err: String((err as Error)?.message ?? err) }, 'pentos could not keep built proofs'));
+      return idx;
+    })().finally(() => this.proofBuilds.delete(epoch));
+    this.proofBuilds.set(epoch, p);
+    return p;
   }
 
   // ------------------------------------------------------------ reports (11.7)
@@ -962,8 +996,9 @@ export class PentosGuard {
 
     const path = req.url.split('?')[0] || '/';
     // The policy is matched on this path, but the framework routes on its own
-    // reading of it. Refuse anything two readers could disagree on.
-    if (!isCanonicalPath(path)) return this.fail('non_canonical_path', who);
+    // reading of it. Refuse anything two readers could disagree on, and a
+    // fragment anywhere in the target (a client never sends one).
+    if (req.url.includes('#') || !isCanonicalPath(path)) return this.fail('non_canonical_path', who);
     const hw = this.policy.per_human.window;
     const hStart = windowStart(nowSecs, hw);
     const resetsAt = hStart + WINDOW_SECS[hw];
@@ -1059,19 +1094,28 @@ export async function createPentosGuard(opts: GuardOptions): Promise<PentosGuard
 
 export type { AgentView };
 
+/** RFC 3986 pchar and '/', minus ';', with well-formed percent-escapes. */
+const PATH_CHARS = /^(?:[A-Za-z0-9\-._~!$&'()*+,=:@/]|%[0-9A-Fa-f]{2})*$/;
+
 /** Percent-escapes that routers decode: unreserved characters, '/' and '\\'. */
 const ROUTER_DECODED = /%(?:2[dDeEfF]|3[0-9]|[46][1-9a-fA-F]|[57][0-9aA]|5[cCfF]|7[eE])/;
 
 /**
  * True for an origin-form path that every router reads the same way: starts with
- * one '/', no backslash, no dot segments, and no percent-escape that a router
- * would decode into a different route (letters, digits, '-._~', '/', '\\').
+ * one '/', only RFC 3986 path characters (no '#', ';', backslash, space or
+ * non-ASCII), no dot segments, and no percent-escape that a router would decode
+ * into a different route (letters, digits, '-._~', '/', '\\').
  * Policy routes are also matched case-insensitively (see compileRoutes), so a
  * case-insensitive router (Express's default) cannot reach a stricter route
  * through a differently cased path.
  */
 export function isCanonicalPath(path: string): boolean {
   if (!path.startsWith('/') || path.startsWith('//')) return false;
+  // Only RFC 3986 path characters. This drops '#' (Express and Fastify route on
+  // the part before it, while the guard would see it in the last segment), ';'
+  // (Fastify's useSemicolonDelimiter), spaces, controls and non-ASCII. Every
+  // '%' must start a full escape.
+  if (!PATH_CHARS.test(path)) return false;
   if (path.includes('\\')) return false;
   if (ROUTER_DECODED.test(path)) return false;
   return !path.split('/').some((seg) => seg === '.' || seg === '..');

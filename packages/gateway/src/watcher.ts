@@ -54,6 +54,7 @@ export function applyEvents(cache: RegistryCache, contract: string, events: read
         const agent = attr(e, 'agent');
         if (agent) {
           cache.evictAgent(agent);
+          if (e.type === 'wasm-agent_register') cache.markKnown(agent);
           n++;
         }
         break;

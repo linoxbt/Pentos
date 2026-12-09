@@ -5,13 +5,14 @@
  * - policy routes match the way Express and Fastify route (case, percent-escapes)
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { AddressInfo } from 'node:net';
+import net, { type AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
+import { randomBytes } from 'node:crypto';
 import express from 'express';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { PentosAgent } from '@pentos/agent';
-import type { Policy } from '@pentos/shared';
-import { MemoryStore, pentosGuard, RegistryCache, withPentos } from '../src/index';
+import { bodyHashHex, generateKey, PENTOS_HEADERS, requestPayload, signPayload, type Policy } from '@pentos/shared';
+import { applyEvents, MemoryStore, pentosGuard, RegistryCache, withPentos } from '../src/index';
 import { isCanonicalPath } from '../src/guard';
 import { pentosExpress } from '../src/adapters/express';
 import { pentosFastify } from '../src/adapters/fastify';
@@ -105,6 +106,28 @@ describe('flood of never-seen keys', () => {
     expect(tally.registry_unavailable).toBeGreaterThan(1500);
     expect(chain.queries).toBeLessThan(400);
   }, 60_000);
+
+  it('an agent registered on-chain (register event seen) is served during a flood on its first request', async () => {
+    const chain = new SlowChain(100);
+    const registry = new RegistryCache(chain);
+    const guard = pentosGuard({ policy: { ...POLICY, min_reputation: 0 }, redis: new MemoryStore(), registry, unsafeSkipBootCheck: true, logger: false, registryBudgetMs: 2000 });
+    const handler = withPentos(async () => Response.json({ ok: true }), guard);
+    const fetchImpl = (async (i: RequestInfo | URL, init?: RequestInit) => handler(new Request(i, init), {})) as typeof fetch;
+    const events = (a: PentosAgent) => code(a.fetch(`${BASE}/events`, { serviceId: POLICY.service_id }));
+    const fresh = Array.from({ length: 10 }, () => PentosAgent.generate({ fetch: fetchImpl, verifyService: false }).agent);
+    const contract = 'me1pentos';
+    for (const a of fresh) {
+      chain.agents.set(a.pubkeyHex, view(a.pubkeyHex));
+      applyEvents(registry, contract, [
+        { type: 'wasm-agent_register', attributes: [{ key: '_contract_address', value: contract }, { key: 'agent', value: a.pubkeyHex }] },
+      ]);
+    }
+    const attackers = Array.from({ length: 2000 }, () => PentosAgent.generate({ fetch: fetchImpl, verifyService: false }).agent);
+    const flood = Promise.all(attackers.map(events));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await Promise.all(fresh.map(events))).toEqual(fresh.map(() => 200));
+    await flood;
+  }, 60_000);
 });
 
 describe('policy route matching vs framework routing', () => {
@@ -167,8 +190,85 @@ describe('policy route matching vs framework routing', () => {
   });
 
   it('isCanonicalPath', () => {
-    for (const ok of ['/', '/events/vip', '/a/b-c_d.e~f', '/x/%20y', '/q/%E2%82%AC']) expect(isCanonicalPath(ok), ok).toBe(true);
-    for (const bad of ['events', 'http://x/events', '//x/events', '/a/../b', '/a/./b', '/a/%2e%2e/b', '/a%2Fb', '/a%5cb', '/a\\b', '/%76ip', '/%7E', '/%30'])
+    for (const ok of ['/', '/events/vip', '/a/b-c_d.e~f', '/x/%20y', '/q/%E2%82%AC', "/a/b:c@d!$&'()*+,=", '/x/%23y'])
+      expect(isCanonicalPath(ok), ok).toBe(true);
+    for (const bad of ['events', 'http://x/events', '//x/events', '/a/../b', '/a/./b', '/a/%2e%2e/b', '/a%2Fb', '/a%5cb', '/a\\b', '/%76ip', '/%7E', '/%30',
+      '/events/vip#x', '/events/vip;x', '/a b', '/caf\u00e9', '/a%zz', '/a%2', '/a"b', '/a<b>', '/a|b', '/a^b', '/a`b', '/a{b}'])
       expect(isCanonicalPath(bad), bad).toBe(false);
   });
+});
+
+describe('raw request targets the router and the guard could read differently (final review)', () => {
+  const policy: Policy = {
+    pentos: '1',
+    service_id: 'routes-test',
+    routes: { 'GET /events/:id': { scope: 'api:read', cost: 0 }, 'GET /events/vip': { scope: 'vip', cost: 5 } },
+    per_human: { window: '1d', units: 100 },
+    min_reputation: 0,
+    require_bound: true,
+  };
+  function setup() {
+    const chain = new FakeChain();
+    const guard = pentosGuard({ policy, redis: new MemoryStore(), registry: new RegistryCache(chain), unsafeSkipBootCheck: true, logger: false });
+    const k = generateKey();
+    chain.agents.set(k.pubkeyHex, view(k.pubkeyHex, { scopes: ['api:read'] })); // no 'vip'
+    return { guard, k };
+  }
+  /** Sends `target` byte for byte (fetch would drop a fragment), signed over that exact target. */
+  function raw(port: number, target: string, k: { privateKeyHex: string; pubkeyHex: string }): Promise<string> {
+    const ts = Math.floor(Date.now() / 1000);
+    const nonce = randomBytes(16).toString('hex');
+    const payload = requestPayload({ serviceId: policy.service_id, method: 'GET', pathAndQuery: target, bodySha256Hex: bodyHashHex(''), ts, nonceHex: nonce });
+    const sig = signPayload(k.privateKeyHex, payload);
+    const req =
+      `GET ${target} HTTP/1.1\r\nHost: x\r\n${PENTOS_HEADERS.agent}: ${k.pubkeyHex}\r\n${PENTOS_HEADERS.ts}: ${ts}\r\n` +
+      `${PENTOS_HEADERS.nonce}: ${nonce}\r\n${PENTOS_HEADERS.sig}: ${sig}\r\nConnection: close\r\n\r\n`;
+    return new Promise((res, rej) => {
+      const sock = net.connect(port, '127.0.0.1', () => sock.write(req));
+      let d = '';
+      sock.on('data', (c) => (d += c));
+      sock.on('end', () => res(d));
+      sock.on('error', rej);
+    });
+  }
+  let server: Server;
+  let app: FastifyInstance;
+  let ep = 0;
+  let fp = 0;
+  const s1 = setup();
+  const s2 = setup();
+  beforeAll(async () => {
+    const e = express();
+    e.use(pentosExpress(s1.guard) as express.RequestHandler);
+    e.get('/events/vip', (_q, r) => r.json({ secret: 'vip-only' }));
+    e.get('/events/:id', (_q, r) => r.json({ id: 'public' }));
+    server = e.listen(0);
+    await new Promise((r) => server.once('listening', r));
+    ep = (server.address() as AddressInfo).port;
+    app = Fastify();
+    await app.register(pentosFastify, { guard: s2.guard });
+    app.get('/events/vip', async () => ({ secret: 'vip-only' }));
+    app.get('/events/:id', async () => ({ id: 'public' }));
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    fp = (app.server.address() as AddressInfo).port;
+  });
+  afterAll(async () => {
+    await new Promise<void>((r) => server.close(() => r()));
+    await app.close();
+  });
+
+  for (const [name, port, k] of [
+    ['express', () => ep, () => s1.k],
+    ['fastify', () => fp, () => s2.k],
+  ] as const) {
+    it(`${name}: '#' or ';' cannot reach the vip route under the :id scope`, async () => {
+      expect(await raw(port(), '/events/vip', k())).toContain('scope_denied');
+      for (const t of ['/events/vip#x', '/events/vip;x', '/events/42#frag']) {
+        const r = await raw(port(), t, k());
+        expect(r, t).not.toContain('vip-only');
+        expect(r, t).toContain('non_canonical_path');
+      }
+      expect(await raw(port(), '/events/42', k())).toContain('"public"');
+    });
+  }
 });

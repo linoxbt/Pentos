@@ -29,7 +29,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const host = env.HOST ?? '127.0.0.1';
   const token = env.PENTOS_MCP_TOKEN || undefined;
   const verify = env.PENTOS_VERIFY_SERVICE;
-  const rawPort = env.PORT ?? '8790';
+  const rawPort = env.PORT || '8790';
   const port = Number(rawPort);
   if (!/^\d+$/.test(rawPort) || port > 65535) throw new Error('PORT must be an integer 0..65535');
   return {

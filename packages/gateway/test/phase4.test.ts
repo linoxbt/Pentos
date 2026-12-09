@@ -259,6 +259,24 @@ describe('Merkle receipts (spec 11.6)', () => {
       expect((await res.json()).root).toBe(r.root);
     }
     expect(reads).toBe(1);
+    // a second instance on the same store answers from the kept proofs: no tree, no leaves
+    await new Promise((r) => setTimeout(r, 20)); // proofs are written in the background
+    const other = pentosGuard({
+      policy: { ...POLICY, min_reputation: 0 },
+      redis: s.store,
+      registry: new RegistryCache(s.chain, { now: s.now }),
+      now: s.now,
+      contract: CONTRACT,
+      unsafeSkipBootCheck: true,
+      watch: false,
+      logger: false,
+      receipts: { epochSecs: 600, auto: false },
+    });
+    guards.push(other);
+    reads = 0;
+    expect((await other.proof(epoch, DID_B))?.root).toBe(r.root);
+    expect(await other.proof(epoch, 'f'.repeat(64))).toBeNull(); // not in the epoch: 404, still no rebuild
+    expect(reads).toBe(0);
     s.store.get = async () => {
       throw new Error('redis down');
     };

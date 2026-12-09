@@ -157,12 +157,14 @@ describe('sequence recovery (audit B3)', () => {
     const [a, b, c] = [agentOf(chain, 'h1'), agentOf(chain, 'h1'), agentOf(chain, 'h1')];
     chain.dropNext = true;
     const dropped = refusal(relayer.pay(intent(a, { nonce: 1 })));
-    const others = Promise.all([relayer.pay(intent(b, { nonce: 1 })), relayer.pay(intent(c, { nonce: 1 }))]);
+    // settled, not all(): one of them may fail while we still await `dropped`, and a
+    // rejection with no handler yet is reported as unhandled
+    const others = Promise.allSettled([relayer.pay(intent(b, { nonce: 1 })), relayer.pay(intent(c, { nonce: 1 }))]);
     expect(await dropped).toMatchObject({ reason: 'tx_timeout' });
-    const rs = await others.catch((e) => e);
+    const rs = await others;
     // b and c were evicted with the dropped tx (recheck) or landed; either way the
     // relayer recovers and the next pays land with no mismatch failures
-    expect(rs).toBeDefined();
+    expect(rs).toHaveLength(2);
     await relayer.pay(intent(a, { nonce: 1 }));
     const d = agentOf(chain, 'h1');
     await relayer.pay(intent(d, { nonce: 1 }));

@@ -122,7 +122,7 @@ pub fn execute(
             label,
         ),
         ExecuteMsg::RevokeAgent { agent_pubkey } => revoke_agent(deps, env, info, agent_pubkey),
-        ExecuteMsg::RevokeAll {} => revoke_all(deps, info),
+        ExecuteMsg::RevokeAll {} => revoke_all(deps, env, info),
         ExecuteMsg::Deposit {} => deposit(deps, info),
         ExecuteMsg::Withdraw { amount } => withdraw(deps, info, amount),
         ExecuteMsg::PaySigned {
@@ -216,32 +216,12 @@ pub fn migrate(deps: DepsMut, _env: Env, _msg: MigrateMsg) -> Result<Response, C
             reason: format!("downgrade from {} to {CONTRACT_VERSION}", stored.version),
         });
     }
-    // 0.3.0 keeps reputation per DID. Carry the per-address facts of every
-    // bound principal over once. One pass over PRINCIPALS: run it while the
-    // principal set is small enough for one transaction.
-    let mut carried = 0u32;
-    if from < vec![0, 3, 0] {
-        let bound: Vec<(Addr, Principal)> = PRINCIPALS
-            .range(deps.storage, None, None, Order::Ascending)
-            .collect::<StdResult<_>>()?;
-        for (owner, p) in bound {
-            if p.did_hash.is_empty() || DID_REP.has(deps.storage, &p.did_hash) {
-                continue;
-            }
-            let reports_against = REPORTS_AGAINST.may_load(deps.storage, &owner)?.unwrap_or_default();
-            let rec = DidRecord {
-                first_bound: p.created_at,
-                revocations: p.revocations,
-                reports_against,
-            };
-            DID_REP.save(deps.storage, &p.did_hash, &rec)?;
-            carried += 1;
-        }
-    }
+    // 0.3.0 keeps reputation per DID. Records are not rebuilt here (one pass over
+    // every principal would not fit in a block on a large chain): did_record()
+    // builds a missing one from the bound address's facts the first time it is needed.
     set_contract_version(deps.storage, CONTRACT_NAME, CONTRACT_VERSION)?;
     Ok(Response::new()
         .add_attribute("action", "migrate")
-        .add_attribute("did_records_carried", carried.to_string())
         .add_attribute("from_version", stored.version)
         .add_attribute("to_version", CONTRACT_VERSION))
 }
@@ -498,6 +478,12 @@ fn bind_principal(
     }
 
     let mut resp = Response::new();
+    // Make the DID's record permanent before anything below can detach its
+    // current owner (a missing record is built from that owner's facts).
+    if !DID_REP.has(deps.storage, &did_hash) {
+        let rec = did_record(deps.storage, &did_hash, env.block.time)?;
+        DID_REP.save(deps.storage, &did_hash, &rec)?;
+    }
     if let Some(owner) = DID_OWNER.may_load(deps.storage, &did_hash)? {
         if owner != info.sender {
             // Another address holds this DID. It may be taken over only once that
@@ -554,14 +540,6 @@ fn bind_principal(
     };
     PRINCIPALS.save(deps.storage, &info.sender, &principal)?;
     DID_OWNER.save(deps.storage, &did_hash, &info.sender)?;
-    if !DID_REP.has(deps.storage, &did_hash) {
-        let rec = DidRecord {
-            first_bound: env.block.time,
-            revocations: 0,
-            reports_against: 0,
-        };
-        DID_REP.save(deps.storage, &did_hash, &rec)?;
-    }
 
     Ok(resp.add_event(
         Event::new("principal_bind")
@@ -582,6 +560,11 @@ fn detach_principal(
     env: &Env,
     reason: &str,
 ) -> Result<Event, ContractError> {
+    // keep the DID's history before the address stops pointing at it
+    if !p.did_hash.is_empty() {
+        let rec = did_record(storage, &p.did_hash, env.block.time)?;
+        DID_REP.save(storage, &p.did_hash, &rec)?;
+    }
     let did_hash = std::mem::take(&mut p.did_hash);
     p.revocation_epoch = p
         .revocation_epoch
@@ -805,15 +788,17 @@ fn revoke_agent(
         return Err(ContractError::invalid("revoked"));
     }
     let mut p = load_principal(deps.as_ref(), &info.sender)?;
-    // Only revoking an agent that is usable right now costs reputation; revoking
-    // an expired, epoch-killed or unbound agent is just cleanup.
-    let counted = invalid_reason(&agent, Some(&p), env.block.time.seconds()).is_none();
+    // Revoking an agent that could still act costs reputation; revoking an
+    // expired or epoch-killed one is just cleanup. A lapsed attestation still
+    // counts: gateways with require_bound false serve such agents, and letting
+    // the binding lapse must not make revocations free.
+    let counted = matches!(invalid_reason(&agent, Some(&p), env.block.time.seconds()), None | Some("unbound"));
     if agent.epoch == p.revocation_epoch {
         p.agent_count = p.agent_count.saturating_sub(1);
     }
     if counted {
         p.revocations = p.revocations.saturating_add(1);
-        bump_did(deps.storage, &p.did_hash, |r| r.revocations = r.revocations.saturating_add(1))?;
+        bump_did(deps.storage, &p.did_hash, env.block.time, |r| r.revocations = r.revocations.saturating_add(1))?;
     }
     agent.status = AgentStatus::Revoked;
     AGENTS.save(deps.storage, &pk, &agent)?;
@@ -826,14 +811,14 @@ fn revoke_agent(
     ))
 }
 
-fn revoke_all(deps: DepsMut, info: MessageInfo) -> Result<Response, ContractError> {
+fn revoke_all(deps: DepsMut, env: Env, info: MessageInfo) -> Result<Response, ContractError> {
     let mut p = load_principal(deps.as_ref(), &info.sender)?;
     p.revocation_epoch = p
         .revocation_epoch
         .checked_add(1)
         .ok_or_else(|| StdError::generic_err("epoch overflow"))?;
     p.revocations = p.revocations.saturating_add(1);
-    bump_did(deps.storage, &p.did_hash, |r| r.revocations = r.revocations.saturating_add(1))?;
+    bump_did(deps.storage, &p.did_hash, env.block.time, |r| r.revocations = r.revocations.saturating_add(1))?;
     // Every agent registered before this point is now invalid ("epoch"), so the
     // active count starts again from zero and the human can register a fresh set.
     p.agent_count = 0;
@@ -906,6 +891,10 @@ fn pay_signed(
     let (pk, pk_bytes) = parse_pubkey_hex(&agent_pubkey)?;
     no_pipe(&to)?;
     let to_addr = deps.api.addr_validate(&to)?;
+    if to_addr == env.contract.address {
+        // coins sent to the contract itself belong to no vault and could never leave
+        return Err(ContractError::InvalidField { field: "to".into() });
+    }
 
     let mut agent = AGENTS
         .may_load(deps.storage, &pk)?
@@ -1173,12 +1162,15 @@ fn report(
     };
     let day = env.block.time.seconds() / DAY_SECS;
     let strike_key = (service_id.as_str(), did_hash.as_str(), day);
+    // An agent of an address the admin unbound from this DID (a squatter) never
+    // strikes the DID's real owner.
     let counted = service.verified
         && !did_hash.is_empty()
+        && !UNBOUND_FROM.has(deps.storage, (did_hash.as_str(), &agent.owner))
         && !DID_STRIKES.has(deps.storage, strike_key);
     if counted {
         DID_STRIKES.save(deps.storage, strike_key, &())?;
-        bump_did(deps.storage, &did_hash, |r| {
+        bump_did(deps.storage, &did_hash, env.block.time, |r| {
             r.reports_against = r.reports_against.saturating_add(1)
         })?;
     }
@@ -1398,9 +1390,10 @@ fn principal_view(deps: Deps, env: &Env, owner: &Addr) -> StdResult<Option<Princ
         return Ok(None);
     };
     // revocations follow the DID; a detached address shows its own history
-    let revocations = match DID_REP.may_load(deps.storage, &p.did_hash)? {
-        Some(r) if !p.did_hash.is_empty() => r.revocations,
-        _ => p.revocations,
+    let revocations = if p.did_hash.is_empty() {
+        p.revocations
+    } else {
+        did_record(deps.storage, &p.did_hash, env.block.time)?.revocations
     };
     Ok(Some(PrincipalView {
         owner: owner.to_string(),
@@ -1479,13 +1472,7 @@ fn reputation_view(deps: Deps, env: &Env, owner: &Addr) -> StdResult<ReputationV
     if p.did_hash.is_empty() {
         return Ok(none);
     }
-    let rec = DID_REP
-        .may_load(deps.storage, &p.did_hash)?
-        .unwrap_or(DidRecord {
-            first_bound: p.created_at,
-            revocations: p.revocations,
-            reports_against: 0,
-        });
+    let rec = did_record(deps.storage, &p.did_hash, env.block.time)?;
     let tenure_days = now.saturating_sub(rec.first_bound.seconds()) / DAY_SECS;
     let bound = now < p.attested_until.seconds();
     Ok(ReputationView {
@@ -1497,19 +1484,44 @@ fn reputation_view(deps: Deps, env: &Env, owner: &Addr) -> StdResult<ReputationV
     })
 }
 
+/// The DID's reputation record. One that is missing (state from before 0.3.0,
+/// which migrate does not rebuild) is built from the facts of the address the
+/// DID is bound to, so reputation bookkeeping can never block RevokeAll.
+fn did_record(storage: &dyn Storage, did_hash: &str, now: Timestamp) -> StdResult<DidRecord> {
+    if let Some(rec) = DID_REP.may_load(storage, did_hash)? {
+        return Ok(rec);
+    }
+    let owner = DID_OWNER.may_load(storage, did_hash)?;
+    let principal = match &owner {
+        Some(a) => PRINCIPALS.may_load(storage, a)?,
+        None => None,
+    };
+    Ok(match (owner, principal) {
+        (Some(a), Some(p)) if p.did_hash == did_hash => DidRecord {
+            first_bound: p.created_at,
+            revocations: p.revocations,
+            reports_against: REPORTS_AGAINST.may_load(storage, &a)?.unwrap_or_default(),
+        },
+        _ => DidRecord {
+            first_bound: now,
+            revocations: 0,
+            reports_against: 0,
+        },
+    })
+}
+
 /// Applies `f` to the DID's reputation record. No-op for an empty DID (a
 /// detached principal has no DID to charge).
 fn bump_did(
     storage: &mut dyn Storage,
     did_hash: &str,
+    now: Timestamp,
     f: impl FnOnce(&mut DidRecord),
 ) -> StdResult<()> {
     if did_hash.is_empty() {
         return Ok(());
     }
-    let mut rec = DID_REP.may_load(storage, did_hash)?.ok_or_else(|| {
-        StdError::generic_err("missing DID reputation record")
-    })?;
+    let mut rec = did_record(storage, did_hash, now)?;
     f(&mut rec);
     DID_REP.save(storage, did_hash, &rec)
 }

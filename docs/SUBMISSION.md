@@ -25,8 +25,8 @@ switch stops every agent everywhere.
 - A MEC vault with a shared per-human daily spending cap enforced in the contract: 50 concurrent pays
   against a 0.1 MEC cap land exactly 10.
 - Epoch-based revocation of all agents in one transaction; the gateway hears the event over the
-  websocket. On the devnet the first agent is refused 0.54 to 1.04 s after the broadcast and all 50
-  within 0.85 to 1.34 s (README **Run records**).
+  websocket. On the devnet the first agent is refused 0.51 to 1.07 s after the broadcast and all 50
+  within 0.77 to 1.42 s (README **Run records**).
 - Per-epoch Merkle usage receipts with personal inclusion proofs, checkable in the browser.
 - Abuse reports (with canonical evidence) and reputation; only admin-verified services count, at most
   one strike per service, human and day.

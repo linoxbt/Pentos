@@ -1,12 +1,12 @@
 {
   "chain_id": "pentos-devnet-1",
-  "contract": "me1sthrn5ep8ls5vzz8f9gp89khhmedahhdqd244dh9uqzk3hx2pzrsxzpnwa",
-  "ran_at": "2026-12-09T20:55:37.905Z",
+  "contract": "me1hnvfl0z2madv8k505msf9f4lztjtv9sh4pf5z4tjxpuded337unqjvdgep",
+  "ran_at": "2026-12-09T21:19:37.349Z",
   "runs": [
     {
       "run": 1,
-      "service_id": "ticketdrop-e2e-mxglu1e4-1",
-      "human": "me16manthsfw4tynagmf0y0s2vkvtzerzq3m96svh",
+      "service_id": "ticketdrop-e2e-mxgmopi0-1",
+      "human": "me1424rkk42sfu5ecasjssn76qxh04dzmlqudf7sa",
       "outcome": {
         "modeA": {
           "sold": 20,
@@ -55,28 +55,28 @@
         }
       },
       "timings_ms": {
-        "modeA": 312,
-        "modeB": 577,
-        "pay": 1604,
-        "kill_first": 1036,
-        "kill_all": 1321,
-        "kill_all_gateway": 1120
+        "modeA": 361,
+        "modeB": 553,
+        "pay": 1536,
+        "kill_first": 509,
+        "kill_all": 770,
+        "kill_all_gateway": 573
       },
       "txs": {
-        "register_service": "2C0BC8590B09BE9B1771D13CE6AD3B3C050C31B7A94148433571DD010B62579A",
-        "verify_service": "EF41DF826833A403FDB3E80B977911321C9A2E1C48481CD8CD350F7FF3FF8147",
-        "bind": "C9D7EDE9DADE1C9963A6827D3CD0A4E6D8249136C646261D704008BF80740654",
-        "register_agents": "5353EA68AEFF28B90864BB353D09E38619091B518B7811799103F2ED7540CDB8",
-        "pay": "C5FEE8BE0ADB854B9E43ADF587DBD462D51E646A56781D283B0B328C41570A71",
-        "report": "D6F74EF51482BC22044747E73DDF3CA2FE17EE82728BDA881A4980728B97D3B0",
-        "receipt": "2A6E34BC7A66166B1327747B6792DB3E16C9E9F5F87061227B92077950D0C87D",
-        "revoke_all": "1D7A2D43CCE73DC2B19684A022CC2267D8D4B8852605B367C4B85AE7EAD8F56F"
+        "register_service": "776009EC3647DF53256B07FFAA5E237501DD3FDC16B265BE0193215F51060B57",
+        "verify_service": "98C0C403AE9FCCA38DC2C3D7583A84A3B2A823DB50CD7FACE4296E996EF03FCF",
+        "bind": "1D8FAFB4E279F194F809F78D88F041D375DDE3E3BA1D87F5D87E14F149BC1C48",
+        "register_agents": "8347FD4C76D856993FCA9258E11C54329C827260BFAA4F047EB7319021309B83",
+        "pay": "E92D47573A8CFB7C5A72BF2D21A4D910FDDA171083358C4B7AECA487B1C482BB",
+        "report": "5E4D8F0155DAF7A2DD3B5567885267CEF1EA0B039B6787FDFB85CEA747E53ADE",
+        "receipt": "D291CA83F05A014B852384CB880292152484F35A163BB3F4499CD05531F68814",
+        "revoke_all": "2F281DFA7D8FFA8F88C7048B776983FF114EAEA09E8A7B95987826B0E716E68E"
       }
     },
     {
       "run": 2,
-      "service_id": "ticketdrop-e2e-mxglvb18-2",
-      "human": "me1rjfyzt9nlgu68d8cgyq0u9n0ut9hh2r53pmymq",
+      "service_id": "ticketdrop-e2e-mxgmq5pt-2",
+      "human": "me1emza4veslt95lvzdgtwnqa5k6c2wu2pxjy4qxh",
       "outcome": {
         "modeA": {
           "sold": 20,
@@ -125,28 +125,28 @@
         }
       },
       "timings_ms": {
-        "modeA": 288,
-        "modeB": 561,
-        "pay": 1525,
-        "kill_first": 538,
-        "kill_all": 848,
-        "kill_all_gateway": 833
+        "modeA": 292,
+        "modeB": 666,
+        "pay": 1435,
+        "kill_first": 1068,
+        "kill_all": 1422,
+        "kill_all_gateway": 1330
       },
       "txs": {
-        "register_service": "80F9B5A13EF107990507E2D947E336493C2E7ECE5FBC15CB4262501CB5AB5F77",
-        "verify_service": "FE8B93CE47A30A5B370D9E1110D7FA955888D014256B5E3D5E6E140B431B6557",
-        "bind": "8A06787AC4095BEAFF4050B9081C1D3FA3D489289466E36737A5C5EC4E3C7CDC",
-        "register_agents": "F355C7926374956F14A853B67315F2294A47E1F09AA4D3F84ED9584331A11DFE",
-        "pay": "B1269BB83455FF044319B1DC8336F03F1925AB98CEED01BAA1FD086FD5895A70",
-        "report": "2F6F31B2E04AFBBEF47DF421EAEC3E7CAB6DE42D7CDE823FF58B77E9FD6FD1EA",
-        "receipt": "D644D1F8FA1C5B1205BF5A5A00A92A100E2067C58A9EB278AA5531266CC60EA3",
-        "revoke_all": "3241927DE454744CC0EA28E8296221A68F6C4F10CA3E94F4546EBA0C42B619CC"
+        "register_service": "99657524FA6CA69A3965894FCBFC18B62928BAFD68B39ADB8E614A53227A904F",
+        "verify_service": "F7C06425E758C2301E9DEE0F50F097E2993FA4E37CDA4537135BF9DFD03D94D0",
+        "bind": "61C6A4753ED689536700F44DE378E7CCBCD8EF4407FC2A1E61112023B3C822F0",
+        "register_agents": "6DE1274EC0571D3A74272639E0AB6B1FD79F2358106040B0C646CD768DAAA525",
+        "pay": "B4F0B10A76274157162468933749BCEC9954C944AAD82D4FCC941106DF695DAF",
+        "report": "0732CD25CE28ED131285569DD430373ACCBE7231692C00F51333C162B2CBC9B5",
+        "receipt": "C1B2AF82F51938461AF85EE0DBD70359062D01766CB2344BD1FE17C00F35EBA5",
+        "revoke_all": "18A145A6849DE57D83ED73FA7BA897A6216238553806598C033F1807B44F8309"
       }
     },
     {
       "run": 3,
-      "service_id": "ticketdrop-e2e-mxglwkcy-3",
-      "human": "me18qdw8md43cn3zncg25af9hnw97ashsrm757yvx",
+      "service_id": "ticketdrop-e2e-mxgmrfws-3",
+      "human": "me1jtea7m7uk0jcw97xdtlmyxvz80edwxsww0pypw",
       "outcome": {
         "modeA": {
           "sold": 20,
@@ -195,22 +195,22 @@
         }
       },
       "timings_ms": {
-        "modeA": 248,
-        "modeB": 553,
-        "pay": 1268,
-        "kill_first": 992,
-        "kill_all": 1339,
-        "kill_all_gateway": 1057
+        "modeA": 286,
+        "modeB": 605,
+        "pay": 1867,
+        "kill_first": 550,
+        "kill_all": 811,
+        "kill_all_gateway": 680
       },
       "txs": {
-        "register_service": "8979EE0A0289BD79749CAE5411B2D671431FEA1B9EB8ECC6C5E8C382EE9BFFAD",
-        "verify_service": "AC584A6472A8B37FE349B58459C3F2EB0F04671B512C01676911BD15417F03D5",
-        "bind": "8D4C4284064A24E8A27F185CB3C33A6F06C36216DEDECA6ABFCAEA5648C639C4",
-        "register_agents": "7692D504C2BB01E33E3360620E218B91D9E6F3C36AC6C3551DC6E273146895C7",
-        "pay": "CED0757DF6BEADA1A32A7C92A3EA0D82C2CEDB337F953F5FDCFA0EA9DF085FD6",
-        "report": "76C4E0E3D2985FEDA6181840A65ACB9649CEB2F24219BACCC2012BE21CC4AA62",
-        "receipt": "ADEE65AA7533027885BD32A2FDF20699281F25DCFFACBC8F6F735C7626C29657",
-        "revoke_all": "D914B7669CC5242CBCF1CBFE77F27BE9CDE8F1928E91E54ADC99ACB680C780AC"
+        "register_service": "E19B4274E819B7207E05CE9CB9E135E3CFECE74BD7703CC211419B4B173E16A7",
+        "verify_service": "8B858FA931E2CDFE56BAA8DAD6EBF878CE92EC84E10D713DCC2E8B635A3170F1",
+        "bind": "64C677D1443A9A3ACFB57DFFF31952709F92C5CA603753D7D8D90A462FCBCBA4",
+        "register_agents": "8827EB368AF18EFDDFE4A83C0A8181F9418950166A638E60DD8A9AA79A44AD6A",
+        "pay": "37E17259D487653566594012D69E52C27C180BD78CB00E3E3904105748F85900",
+        "report": "52B6F2FDDB4E4CC48ED34022509AF71A4ECCF4D49F4746C72087317EF50F1C7F",
+        "receipt": "BF8D96DE42E0C49D5B52DDE9B8B3882412BBC1D5B36E63221AC50C63657FA5B0",
+        "revoke_all": "AB5E187801E70D572D2BEC52263219ACB71AF85E45EAD58419613AC0CA559D4E"
       }
     }
   ]

@@ -528,6 +528,15 @@ export class RegistryCache {
     return out.slice(0, limit);
   }
 
+  /**
+   * The chain says this key exists (a wasm-agent_register event): its first
+   * lookup takes the main lane, not the small lane shared with unknown keys, so
+   * a flood of random keys cannot starve a newly registered agent.
+   */
+  markKnown(pubkeyHex: string): void {
+    this.known.set(pubkeyHex.toLowerCase(), true);
+  }
+
   evictAgent(pubkeyHex: string): void {
     const pk = pubkeyHex.toLowerCase();
     this.agents.delete(pk);

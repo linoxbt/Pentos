@@ -15,7 +15,7 @@ Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), for ME
 | M2 Attestor + console Bind/Agents | Attestor done (unit tests + devnet e2e bind with the DID stub; the ME Hub DID lookup has not been tried against a real chain). Console Bind/Agents done (devnet smoke in Chromium) |
 | M3 Gateway, SDK, TicketDrop A/B, swarm | Done: gateway + agent SDK (unit, real-Redis atomicity, adapters), TicketDrop Mode A sweeps 20, Mode B sells exactly 2 and refuses 48 with `human_quota_exhausted` (devnet e2e x3) |
 | M4 Vault/PaySigned in relayer + Allowance | Relayer + SDK `pay()` done (unit + devnet: 50 concurrent pays, exactly 10 land). Allowance screen done |
-| M5 Receipts, reports, kill switch, MCP | Kill switch (websocket; on the devnet the first agent is refused 0.54 to 1.04 s after the broadcast, see Run records), receipts + proofs, reports, MCP server (stdio + Streamable HTTP), console Usage (in-browser proof check) and Kill screens done |
+| M5 Receipts, reports, kill switch, MCP | Kill switch (websocket; on the devnet the first agent is refused 0.51 to 1.07 s after the broadcast, see Run records), receipts + proofs, reports, MCP server (stdio + Streamable HTTP), console Usage (in-browser proof check) and Kill screens done |
 | M6 /live + README run records | `/live` done (with a replay of a recorded run); devnet run records below; deployed as one Netlify site with no chain, attestor, relayer or Redis connected. Testnet records and the video wait on ME Hub endpoints ([docs/RUNBOOK.md](docs/RUNBOOK.md)) |
 
 ## Repository layout
@@ -127,8 +127,8 @@ Tests: `pnpm --filter @pentos/gateway test` (every error code, boot check, Expre
 
 The guard also runs the rest of spec 11:
 
-- **Kill switch (11.5).** With `chain.ws` set, the guard subscribes to `tm.event='Tx' AND execute._contract_address='<pentos>'` and evicts cached agents on `wasm-revoke_all`, `wasm-agent_revoke`, `wasm-agent_update`, `wasm-agent_register`, `wasm-principal_bind`, `wasm-principal_refresh`, `wasm-principal_detach`, `wasm-principal_unbind` and `wasm-report`; `wasm-policy_update` makes it re-check its policy hash. Measured on the devnet: see **Run records** (all 50 agents refused 0.85 to 1.34 s after the RevokeAll broadcast, block time included). While the websocket is down, agents active in the last 60 s are re-read every 2 s; with neither working for 30 s the guard answers `503 registry_unavailable`.
-- **Receipts (11.6).** With `operator` set, each epoch's usage is posted 30 s (`receipts.graceSecs`) after the epoch ends: the usage is snapshotted once per epoch (so a retry posts exactly the same leaves), built into a sorted-leaf, sortPairs sha256 Merkle tree and sent as `SubmitReceipt`; a lease lock in the store lets only one instance post. Once the chain holds the same root, the guard keeps the leaves for 30 days and serves `GET /pentos/v1/proof/{epoch}/{did_hash}` → `{units, leaf, proof[], root}`. `verifyProof(leaf, proof, root)` checks it against `Receipt.merkle_root`. Empty epochs are skipped; `receipts.epochSecs` must equal the contract's `epoch_secs` (checked at boot), and the contract refuses the epoch still in progress (`FutureEpoch`).
+- **Kill switch (11.5).** With `chain.ws` set, the guard subscribes to `tm.event='Tx' AND execute._contract_address='<pentos>'` and evicts cached agents on `wasm-revoke_all`, `wasm-agent_revoke`, `wasm-agent_update`, `wasm-agent_register`, `wasm-principal_bind`, `wasm-principal_refresh`, `wasm-principal_detach`, `wasm-principal_unbind` and `wasm-report`; `wasm-policy_update` makes it re-check its policy hash. Measured on the devnet: see **Run records** (all 50 agents refused 0.77 to 1.42 s after the RevokeAll broadcast, block time included). While the websocket is down, agents active in the last 60 s are re-read every 2 s; with neither working for 30 s the guard answers `503 registry_unavailable`.
+- **Receipts (11.6).** With `operator` set, each epoch's usage is posted 30 s (`receipts.graceSecs`) after the epoch ends: the usage is snapshotted once per epoch (so a retry posts exactly the same leaves), built into a sorted-leaf, sortPairs sha256 Merkle tree and sent as `SubmitReceipt`; a lease lock in the store lets only one instance post. Once the chain holds the same root, the guard keeps the leaves for 30 days and serves `GET /pentos/v1/proof/{epoch}/{did_hash}` → `{units, leaf, proof[], root}`. An epoch's tree is built once: every human's proof is then kept in the store for 30 days, so the public endpoint costs one small read per request on any instance (`503 store_unavailable` if the store is down). `verifyProof(leaf, proof, root)` checks it against `Receipt.merkle_root`. Empty epochs are skipped; `receipts.epochSecs` must equal the contract's `epoch_secs` (checked at boot), and the contract refuses the epoch still in progress (`FutureEpoch`).
 - **Reports (11.7).** `guard.report({ agent, reason, evidence })` stores RFC 8785 canonical evidence JSON for 90 days (retrievable with `guard.evidence(hash)`), and submits `Report` with its sha256. Three `scope_denied` from one agent within 60 s fire a report automatically, at most once per agent per 10 minutes. Error codes are documented in [docs/ERRORS.md](docs/ERRORS.md).
 
 Gateway choices the spec leaves open:
@@ -143,8 +143,8 @@ Gateway choices the spec leaves open:
 - **`PENTOS_WS`** may end in `/websocket` or not: CosmJS appends `/websocket` itself, so the guard strips it (otherwise the subscription silently never connects).
 - **Extra evictions:** `wasm-agent_register` (a key cached as unknown works at once), `wasm-principal_refresh` and `wasm-report` (reputation may have changed), `wasm-principal_detach` and `wasm-principal_unbind` (the old owner's agents are invalid).
 - **Hard refusals.** A moved revocation epoch, a missing DID or a past expiry is refused whatever `require_bound` says; the contract reports agents of a detached owner as `epoch`. Only a lapsed attestation is the soft `principal_unbound`.
-- **Paths.** The policy is matched case-insensitively on static segments, and paths a router could read differently (absolute-form, dot segments, percent-escaped letters, digits, `/` or `\\`) get `400 non_canonical_path`, so the framework's routing can only be stricter than the policy.
-- **Lookup lanes.** Chain reads have bounded queues; keys never seen on-chain share a small lane (4 at once, 64 waiting), so a flood of random keys cannot delay reloads of known agents.
+- **Paths.** The policy is matched case-insensitively on static segments. A target a router could read differently gets `400 non_canonical_path`: absolute-form, dot segments, a `#` anywhere, any character outside RFC 3986 path characters (`;`, spaces, `|`, `^`, non-ASCII: percent-encode them), and percent-escaped letters, digits, `/` or `\\`. So the framework's routing can only be stricter than the policy.
+- **Lookup lanes.** Chain reads have bounded queues; keys never seen on-chain share a small lane (4 at once, 64 waiting), so a flood of random keys cannot delay reloads of known agents. A key named in a `wasm-agent_register` event counts as known at once, so a newly registered agent is not stuck behind the flood either. Keys registered before the gateway started and never seen since still share the small lane until their first successful read: rate-limit unauthenticated traffic per client at the edge.
 - **Route keys** support `:param` segments and a trailing `/*`. Scopes and service ids use the contract's character rules so any valid policy can be registered.
 
 ## Relayer
@@ -172,7 +172,7 @@ Relayer choices the spec leaves open:
 
 - **`agent_count` counts agents valid at the current epoch.** `RevokeAgent` decrements it and `RevokeAll` resets it to 0. Otherwise a human who re-runs the demo hits `max_agents_per_principal` after two rounds of 50.
 - **`AddressAlreadyBound` error (new).** An address already bound to one DID can't bind a second one.
-- **DID re-binding.** A DID stays with its address while the binding is live and for 1 day after `attested_until`. After that, a fresh attestation lets another address take it: the old principal is detached (`wasm-principal_detach`: its epoch is bumped so every agent reads `unbound`; its vault and bond stay withdrawable by the old address). The admin can free a DID at once with `Unbind { did_hash }` (`wasm-principal_detach` + `wasm-principal_unbind`), for recovery after an attestor-key compromise.
+- **DID re-binding.** A DID stays with its address while the binding is live and for 1 day after `attested_until`. After that, a fresh attestation lets another address take it: the old principal is detached (`wasm-principal_detach`: its epoch is bumped so every agent reads `epoch`; its vault and bond stay withdrawable by the old address). The admin can free a DID at once with `Unbind { did_hash }` (`wasm-principal_detach` + `wasm-principal_unbind`), for recovery after an attestor-key compromise.
 - **Two-step admin transfer:** `ProposeAdmin { new_admin }`, then `AcceptAdmin {}` from the new address; `PendingAdmin {}` shows the proposal.
 - **Key possession.** Each `NewAgent` carries `sig`, the agent key's signature over `pentos/reg/v1|chain_id|contract|owner|agent_pubkey_hex`.
 - **Funds only where they belong.** Every message except `Deposit` and `PostBond` refuses attached funds (`NonPayable`).
@@ -185,10 +185,10 @@ Relayer choices the spec leaves open:
 - **`AgentSpend { agent_pubkey, day? }`** returns one agent's spend for a UTC day against its own cap.
 - **Lazy pruning:** each payment removes that agent's and that human's previous-day spend entries.
 
-- **Reputation follows the DID** (spec 3.2 rule 1). Reports, counted revocations and tenure are kept per DID (`DID_REP`), not per address, so letting a binding lapse and re-binding the same ME ID from another address (for example a sub-account) keeps the record. Each agent stores its owner's DID at registration, so reports still reach the DID after the owner is detached. `migrate` from 0.2.x carries the per-address facts over.
+- **Reputation follows the DID** (spec 3.2 rule 1). Reports, counted revocations and tenure are kept per DID (`DID_REP`), not per address, so letting a binding lapse and re-binding the same ME ID from another address (for example a sub-account) keeps the record. Each agent stores its owner's DID at registration, so reports still reach the DID after the owner is detached, except for agents of an address the admin unbound from that DID (a squatter's agents never strike the real owner). `migrate` from 0.2.x does not walk every principal (that would not fit in one block on a large chain): a missing per-DID record is built from the bound address's facts the first time it is needed, so reputation bookkeeping can never block `RevokeAll`.
 - **Unbind sticks.** An address the admin unbound cannot bind that DID again (`DidUnbound`), even with an attestation that has not expired. After an attestor-key compromise, also rotate `attestor_pubkey` with `UpdateConfig`.
 - **Report griefing fix.** `RegisterService` is permissionless, so only services the admin marks verified (`VerifyService`, new) affect reputation, and at most one strike per (service, DID, UTC day). `UpdatePolicy` with a new gateway key or URL clears the verification until the admin checks the service again. Every report is still stored and emitted, with `counted=true|false`.
-- **Revocations that count.** `RevokeAgent` costs reputation only when the agent was valid at that moment (`wasm-agent_revoke` has `counted`); revoking an expired or already-killed agent is cleanup. `RevokeAll` always counts.
+- **Revocations that count.** `RevokeAgent` costs reputation only when the agent could still act (`wasm-agent_revoke` has `counted`); revoking an expired or already-killed agent is cleanup. A lapsed attestation does not make it free: gateways with `require_bound` off still serve such agents. `RevokeAll` always counts.
 - **Repeatable demo.** With one strike per day, three same-day demo runs leave the demo human at 340, above `min_reputation: 300` (tested). The pay scene sets the cap to "spent today + 0.1 MEC", so "exactly 10 succeed" repeats.
 
 ### Open items
@@ -299,7 +299,7 @@ The swarm reads its agents from `apps/demo/agents.json` (`--agents-file` to chan
 
 ## Run records
 
-Local devnet `pentos-devnet-1`, 2026-12-09 20:55 UTC. Contract `me1sthrn5ep8ls5vzz8f9gp89khhmedahhdqd244dh9uqzk3hx2pzrsxzpnwa` (crate 0.3.0, code ID 5; store `751EFCA28B92B0D888CE72F59E139418730F02E132B90A8EA11A1A8DADB0425C`, instantiate `6B9B826575E2B682E4E1BEE915A6374F6257676686038EB95635877170AE11E5`), 30 s receipt epochs. These tables come from `deployments/devnet-runs.json`, which `pnpm --filter @pentos/demo e2e` writes; the landing page reads its numbers from the same file. Testnet records go here once ME Hub is reachable ([docs/RUNBOOK.md](docs/RUNBOOK.md) step 9).
+Local devnet `pentos-devnet-1`, 2026-12-09 21:19 UTC. Contract `me1hnvfl0z2madv8k505msf9f4lztjtv9sh4pf5z4tjxpuded337unqjvdgep` (crate 0.3.0, code ID 6; store `4F7FAF027F14274CE92AF8902A84C8E6C448635E5B6BA29A4F5EBC0CDFC70D5A`, instantiate `1FD2F5D3B500DFD2988A9F0C36E12CA9174F391D6E0379E855200BEBF2E4E39E`), 30 s receipt epochs. These tables come from `deployments/devnet-runs.json`, which `pnpm --filter @pentos/demo e2e` writes; the landing page reads its numbers from the same file. Testnet records go here once ME Hub is reachable ([docs/RUNBOOK.md](docs/RUNBOOK.md) step 9).
 
 Outcome, identical in all three runs:
 
@@ -315,22 +315,22 @@ Outcome, identical in all three runs:
 
 | Tx | Run 1 | Run 2 | Run 3 |
 |---|---|---|---|
-| BindPrincipal | `C9D7EDE9DADE1C9963A6827D3CD0A4E6D8249136C646261D704008BF80740654` | `8A06787AC4095BEAFF4050B9081C1D3FA3D489289466E36737A5C5EC4E3C7CDC` | `8D4C4284064A24E8A27F185CB3C33A6F06C36216DEDECA6ABFCAEA5648C639C4` |
-| RegisterAgents x50 | `5353EA68AEFF28B90864BB353D09E38619091B518B7811799103F2ED7540CDB8` | `F355C7926374956F14A853B67315F2294A47E1F09AA4D3F84ED9584331A11DFE` | `7692D504C2BB01E33E3360620E218B91D9E6F3C36AC6C3551DC6E273146895C7` |
-| RegisterService | `2C0BC8590B09BE9B1771D13CE6AD3B3C050C31B7A94148433571DD010B62579A` | `80F9B5A13EF107990507E2D947E336493C2E7ECE5FBC15CB4262501CB5AB5F77` | `8979EE0A0289BD79749CAE5411B2D671431FEA1B9EB8ECC6C5E8C382EE9BFFAD` |
-| VerifyService | `EF41DF826833A403FDB3E80B977911321C9A2E1C48481CD8CD350F7FF3FF8147` | `FE8B93CE47A30A5B370D9E1110D7FA955888D014256B5E3D5E6E140B431B6557` | `AC584A6472A8B37FE349B58459C3F2EB0F04671B512C01676911BD15417F03D5` |
-| PaySigned (one of the 10) | `C5FEE8BE0ADB854B9E43ADF587DBD462D51E646A56781D283B0B328C41570A71` | `B1269BB83455FF044319B1DC8336F03F1925AB98CEED01BAA1FD086FD5895A70` | `CED0757DF6BEADA1A32A7C92A3EA0D82C2CEDB337F953F5FDCFA0EA9DF085FD6` |
-| Report (auto, 3 x scope_denied) | `D6F74EF51482BC22044747E73DDF3CA2FE17EE82728BDA881A4980728B97D3B0` | `2F6F31B2E04AFBBEF47DF421EAEC3E7CAB6DE42D7CDE823FF58B77E9FD6FD1EA` | `76C4E0E3D2985FEDA6181840A65ACB9649CEB2F24219BACCC2012BE21CC4AA62` |
-| SubmitReceipt | `2A6E34BC7A66166B1327747B6792DB3E16C9E9F5F87061227B92077950D0C87D` | `D644D1F8FA1C5B1205BF5A5A00A92A100E2067C58A9EB278AA5531266CC60EA3` | `ADEE65AA7533027885BD32A2FDF20699281F25DCFFACBC8F6F735C7626C29657` |
-| RevokeAll | `1D7A2D43CCE73DC2B19684A022CC2267D8D4B8852605B367C4B85AE7EAD8F56F` | `3241927DE454744CC0EA28E8296221A68F6C4F10CA3E94F4546EBA0C42B619CC` | `D914B7669CC5242CBCF1CBFE77F27BE9CDE8F1928E91E54ADC99ACB680C780AC` |
+| BindPrincipal | `1D8FAFB4E279F194F809F78D88F041D375DDE3E3BA1D87F5D87E14F149BC1C48` | `61C6A4753ED689536700F44DE378E7CCBCD8EF4407FC2A1E61112023B3C822F0` | `64C677D1443A9A3ACFB57DFFF31952709F92C5CA603753D7D8D90A462FCBCBA4` |
+| RegisterAgents x50 | `8347FD4C76D856993FCA9258E11C54329C827260BFAA4F047EB7319021309B83` | `6DE1274EC0571D3A74272639E0AB6B1FD79F2358106040B0C646CD768DAAA525` | `8827EB368AF18EFDDFE4A83C0A8181F9418950166A638E60DD8A9AA79A44AD6A` |
+| RegisterService | `776009EC3647DF53256B07FFAA5E237501DD3FDC16B265BE0193215F51060B57` | `99657524FA6CA69A3965894FCBFC18B62928BAFD68B39ADB8E614A53227A904F` | `E19B4274E819B7207E05CE9CB9E135E3CFECE74BD7703CC211419B4B173E16A7` |
+| VerifyService | `98C0C403AE9FCCA38DC2C3D7583A84A3B2A823DB50CD7FACE4296E996EF03FCF` | `F7C06425E758C2301E9DEE0F50F097E2993FA4E37CDA4537135BF9DFD03D94D0` | `8B858FA931E2CDFE56BAA8DAD6EBF878CE92EC84E10D713DCC2E8B635A3170F1` |
+| PaySigned (one of the 10) | `E92D47573A8CFB7C5A72BF2D21A4D910FDDA171083358C4B7AECA487B1C482BB` | `B4F0B10A76274157162468933749BCEC9954C944AAD82D4FCC941106DF695DAF` | `37E17259D487653566594012D69E52C27C180BD78CB00E3E3904105748F85900` |
+| Report (auto, 3 x scope_denied) | `5E4D8F0155DAF7A2DD3B5567885267CEF1EA0B039B6787FDFB85CEA747E53ADE` | `0732CD25CE28ED131285569DD430373ACCBE7231692C00F51333C162B2CBC9B5` | `52B6F2FDDB4E4CC48ED34022509AF71A4ECCF4D49F4746C72087317EF50F1C7F` |
+| SubmitReceipt | `D291CA83F05A014B852384CB880292152484F35A163BB3F4499CD05531F68814` | `C1B2AF82F51938461AF85EE0DBD70359062D01766CB2344BD1FE17C00F35EBA5` | `BF8D96DE42E0C49D5B52DDE9B8B3882412BBC1D5B36E63221AC50C63657FA5B0` |
+| RevokeAll | `2F281DFA7D8FFA8F88C7048B776983FF114EAEA09E8A7B95987826B0E716E68E` | `18A145A6849DE57D83ED73FA7BA897A6216238553806598C033F1807B44F8309` | `AB5E187801E70D572D2BEC52263219ACB71AF85E45EAD58419613AC0CA559D4E` |
 
 | Timing (ms) | Run 1 | Run 2 | Run 3 |
 |---|---|---|---|
-| Mode A, 100 requests | 312 | 288 | 248 |
-| Mode B, 53 requests | 577 | 561 | 553 |
-| 50 concurrent pays, until all 50 settle | 1604 | 1525 | 1268 |
-| RevokeAll broadcast to first refusal | 1036 | 538 | 992 |
-| RevokeAll broadcast to all 50 refused | 1321 | 848 | 1339 |
+| Mode A, 100 requests | 361 | 292 | 286 |
+| Mode B, 53 requests | 553 | 666 | 605 |
+| 50 concurrent pays, until all 50 settle | 1536 | 1435 | 1867 |
+| RevokeAll broadcast to first refusal | 509 | 1068 | 550 |
+| RevokeAll broadcast to all 50 refused | 770 | 1422 | 811 |
 
 The kill-switch times run from the broadcast, so they include waiting for the block (about 1 s on the devnet). Gateways refuse an agent as soon as they see the RevokeAll event.
 

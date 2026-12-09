@@ -1537,10 +1537,29 @@ fn reputation_follows_the_did_across_addresses() {
     assert_eq!((old.bound, old.score), (false, 0));
 }
 
-/// Reports on an agent registered by an address that later lost the DID still
-/// reach the DID (the agent remembers it).
+/// Reports on an agent registered by an address that later lost the DID (key
+/// lost, DID taken over after the grace period) still reach the DID: the agent
+/// remembers it, so moving the DID to a new address cannot launder reputation.
 #[test]
 fn a_report_reaches_the_did_after_the_owner_is_detached() {
+    let mut s = Suite::new();
+    let (human, human2) = (s.human.clone(), s.human2.clone());
+    s.register_service("ticketdrop-demo");
+    s.verify_service("ticketdrop-demo");
+    s.bind(&human, "did:me:alice"); // 7 day attestation
+    s.register(&human, 0..1, &["api:read"], 0);
+    s.advance(8 * DAY + 60); // lapsed, and past the 1 day grace
+    let msg = s.bind_msg_with(&s.attestor.clone(), &human2, "did:me:alice", s.now() + DAY);
+    s.exec(&human2, &msg, &[]).unwrap();
+    let res = s.report("ticketdrop-demo", 0);
+    assert!(res.events.iter().any(|e| e.attributes.iter().any(|a| a.key == "counted" && a.value == "true")));
+    assert_eq!(s.reputation(&human2).reports_against, 1);
+}
+
+/// An address the admin unbound from a DID (a squatter with a leaked attestor
+/// key) cannot keep striking the DID's real owner through its old agents.
+#[test]
+fn a_squatters_agents_do_not_strike_the_did_after_admin_unbind() {
     let mut s = Suite::new();
     let (admin, human, human2) = (s.admin.clone(), s.human.clone(), s.human2.clone());
     s.register_service("ticketdrop-demo");
@@ -1551,8 +1570,32 @@ fn a_report_reaches_the_did_after_the_owner_is_detached() {
     let msg = s.bind_msg_with(&s.attestor.clone(), &human2, "did:me:alice", s.now() + DAY);
     s.exec(&human2, &msg, &[]).unwrap();
     let res = s.report("ticketdrop-demo", 0);
+    assert!(res.events.iter().any(|e| e.attributes.iter().any(|a| a.key == "counted" && a.value == "false")));
+    assert_eq!(s.reputation(&human2).reports_against, 0);
+}
+
+/// Letting the attestation lapse does not make revoking a live agent free.
+#[test]
+fn revoking_while_the_attestation_lapsed_still_counts() {
+    let mut s = Suite::new();
+    let human = s.human.clone();
+    s.bind(&human, "did:me:alice"); // 7 days
+    s.register(&human, 0..1, &["api:read"], 0);
+    s.advance(8 * DAY);
+    let pk = pubkey_hex(&agent_key(0));
+    let res = s.exec(&human, &ExecuteMsg::RevokeAgent { agent_pubkey: pk }, &[]).unwrap();
     assert!(res.events.iter().any(|e| e.attributes.iter().any(|a| a.key == "counted" && a.value == "true")));
-    assert_eq!(s.reputation(&human2).reports_against, 1);
+    assert_eq!(s.reputation(&human).revocations, 1);
+}
+
+/// A payment to the contract's own address would strand the coins: refused.
+#[test]
+fn paying_the_contract_itself_is_refused() {
+    let mut s = funded_suite(1, 10_000, 1_000_000);
+    let relayer = s.relayer.clone();
+    let contract = s.contract.clone();
+    let msg = s.pay_msg(0, &contract, 1_000, 1);
+    assert_eq!(s.exec(&relayer, &msg, &[]).unwrap_err(), ContractError::InvalidField { field: "to".into() });
 }
 
 /// The address the admin unbound cannot get the DID back by replaying its
@@ -1604,4 +1647,69 @@ fn a_new_gateway_key_or_url_needs_reverification() {
     let new_url = ExecuteMsg::UpdatePolicy { service_id: "ticketdrop-demo".into(), policy_hash: "03".repeat(32), gateway_pubkey: None, url: Some("https://evil.example".into()) };
     s.exec(&op, &new_url, &[]).unwrap();
     assert!(!svc(&s).verified);
+}
+
+/// State from before 0.3.0 has no per-DID record (migrate does not rebuild
+/// them). The kill switch must still work, and the address's history carries.
+#[test]
+fn a_missing_did_record_never_blocks_revoke_all() {
+    let mut s = Suite::new();
+    let human = s.human.clone();
+    s.bind(&human, "did:me:alice");
+    s.register(&human, 0..2, &["api:read"], 0);
+    s.exec(&human, &ExecuteMsg::RevokeAll {}, &[]).unwrap(); // 1 revocation
+    {
+        // cw-multi-test 0.20 keeps contract state under b"wasm" / b"contract_data/<addr>"
+        let ns = [b"contract_data/".as_slice(), s.contract.as_bytes()].concat();
+        let mut st = Prefixed::new(s.app.storage_mut(), &[b"wasm", &ns]);
+        assert!(pentos::state::DID_REP.has(&st, &did_hash("did:me:alice")), "found the record");
+        pentos::state::DID_REP.remove(&mut st, &did_hash("did:me:alice"));
+        assert!(!pentos::state::DID_REP.has(&st, &did_hash("did:me:alice")));
+    }
+    assert_eq!(s.reputation(&human).revocations, 1, "built from the address's facts");
+    s.exec(&human, &ExecuteMsg::RevokeAll {}, &[]).unwrap();
+    assert_eq!(s.reputation(&human).revocations, 2);
+    assert_eq!(s.principal(&human).unwrap().revocations, 2);
+}
+
+/// Length-prefixed multilevel namespace, as cosmwasm's PrefixedStorage builds it.
+struct Prefixed<'a> {
+    inner: &'a mut dyn cosmwasm_std::Storage,
+    prefix: Vec<u8>,
+}
+
+impl<'a> Prefixed<'a> {
+    fn new(inner: &'a mut dyn cosmwasm_std::Storage, levels: &[&[u8]]) -> Self {
+        let mut prefix = Vec::new();
+        for l in levels {
+            prefix.extend_from_slice(&(l.len() as u16).to_be_bytes());
+            prefix.extend_from_slice(l);
+        }
+        Self { inner, prefix }
+    }
+    fn key(&self, k: &[u8]) -> Vec<u8> {
+        [self.prefix.as_slice(), k].concat()
+    }
+}
+
+impl cosmwasm_std::Storage for Prefixed<'_> {
+    fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.inner.get(&self.key(key))
+    }
+    fn range<'b>(
+        &'b self,
+        _start: Option<&[u8]>,
+        _end: Option<&[u8]>,
+        _order: cosmwasm_std::Order,
+    ) -> Box<dyn Iterator<Item = cosmwasm_std::Record> + 'b> {
+        unimplemented!("not needed by these tests")
+    }
+    fn set(&mut self, key: &[u8], value: &[u8]) {
+        let k = self.key(key);
+        self.inner.set(&k, value)
+    }
+    fn remove(&mut self, key: &[u8]) {
+        let k = self.key(key);
+        self.inner.remove(&k)
+    }
 }

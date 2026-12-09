@@ -11,7 +11,7 @@ Every refusal from the gateway pipeline is `application/json` (spec 11.8) and al
 
 | HTTP | error | Meaning | What the agent can do |
 |---|---|---|---|
-| 400 | <a id="non_canonical_path"></a>`non_canonical_path` | The path is not in canonical origin form: absolute-form or `//` target, dot segment, backslash, or a percent-escape that a router decodes (letters, digits, `-._~`, `/`, `\\`). The policy match and the framework's routing could disagree on it | Send the plain path |
+| 400 | <a id="non_canonical_path"></a>`non_canonical_path` | The path is not in canonical origin form: absolute-form or `//` target, dot segment, backslash, a `#` anywhere in the target, a character outside RFC 3986 path characters (`;`, space, `|`, `^`, `"`, non-ASCII, a malformed `%`), or a percent-escape that a router decodes (letters, digits, `-._~`, `/`, `\\`). The policy match and the framework's routing could disagree on it | Send the plain path; percent-encode other characters |
 | 401 | <a id="missing_headers"></a>`missing_headers` | One of `X-Pentos-Agent`, `-Ts`, `-Nonce`, `-Sig` is absent | Use `PentosAgent.fetch` |
 | 401 | <a id="stale_request"></a>`stale_request` | `\|now - ts\| > 60 s` (`freshnessSecs`) | Fix the clock |
 | 401 | <a id="bad_signature"></a>`bad_signature` | Malformed header (pubkey, 32-hex nonce, 128-hex sig), or the signature does not cover this service, method, path+query, body bytes, ts and nonce | Sign the exact bytes sent; do not let middleware rewrite the body |
@@ -20,7 +20,7 @@ Every refusal from the gateway pipeline is `application/json` (spec 11.8) and al
 | 401 | <a id="revoked"></a>`revoked` | The human revoked this agent | Stop |
 | 401 | <a id="expired"></a>`expired` | The agent's expiry passed | Renew in the console |
 | 401 | <a id="epoch"></a>`epoch` | The human pressed Revoke all, or the owner was detached from its DID (re-bound elsewhere or unbound by the admin). Refused even when `require_bound` is off | Stop |
-| 403 | <a id="principal_unbound"></a>`principal_unbound` | The human's ME ID binding expired, is missing, or was detached (the DID was re-bound to another address, or the admin used `Unbind`). Only when the policy has `require_bound` | Refresh the binding |
+| 403 | <a id="principal_unbound"></a>`principal_unbound` | The human's ME ID binding expired (the attestation lapsed). Only when the policy has `require_bound`; a detached owner gets `epoch` instead | Refresh the binding |
 | 403 | <a id="scope_denied"></a>`scope_denied` | The agent lacks the route's scope. Three within 60 s file a `Report` (at most one per agent per 10 minutes) | Ask the human for the scope |
 | 403 | <a id="low_reputation"></a>`low_reputation` | The human's reputation is below the policy's `min_reputation` | — |
 | 404 | <a id="route_not_in_policy"></a>`route_not_in_policy` | Method and path are not in the policy | Check `/.well-known/pentos.json` |
@@ -39,7 +39,7 @@ These come from the adapters and the public routes, before or outside the pipeli
 | 400 | <a id="invalid_json"></a>`invalid_json` | Express | `Content-Type` says JSON but the (verified) body does not parse |
 | 415 | <a id="unsupported_body"></a>`unsupported_body` | Fastify | Another parser consumed the body without keeping the raw bytes, so it cannot be verified |
 | 404 | <a id="no_proof"></a>`no_proof` | `GET /pentos/v1/proof/{epoch}/{did_hash}` | No stored leaves for that epoch (not posted yet, empty, or the on-chain root differs), or the human is not in it |
-| 503 | <a id="store_unavailable"></a>`store_unavailable` | `GET /pentos/v1/human/{did_hash}` | The quota store could not be read |
+| 503 | <a id="store_unavailable"></a>`store_unavailable` | `GET /pentos/v1/human/{did_hash}`, `GET /pentos/v1/proof/{epoch}/{did_hash}` | The quota store could not be read |
 | 404 | <a id="not_found"></a>`not_found` | Fastify public routes, web app | Nothing at that public path |
 
 ## Web app (apps/demo)
@@ -78,7 +78,7 @@ The TicketDrop routes in `apps/demo` add these:
 
 ## Contract errors
 
-Every `ContractError` variant in `contracts/pentos/src/error.rs`. The names are stable: `CONTRACT_ERRORS` (`packages/shared/src/types.ts`) lists them (all but `Std` and `Overflow`), and `parseContractError` pulls them out of tx logs. The console (`apps/demo/lib/chain.ts`, `FRIENDLY`) shows a plain-English sentence for `Unauthorized`, `InvalidSignature`, `AttestationExpired`, `DidAlreadyBound`, `AddressAlreadyBound`, `NotBound`, `AgentExists`, `AgentNotFound`, `TooManyAgents`, `BatchTooLarge`, `InvalidScope`, `InvalidPubkey`, `InvalidField`, `InsufficientVault`, `WrongDenom`, `NonPayable`, `EmptyBatch` and `PipeInField`, and the bare name for the rest.
+Every `ContractError` variant in `contracts/pentos/src/error.rs`. The names are stable: `CONTRACT_ERRORS` (`packages/shared/src/types.ts`) lists them (all but `Std` and `Overflow`), and `parseContractError` pulls them out of tx logs. The console (`apps/demo/lib/chain.ts`, `FRIENDLY`) shows a plain-English sentence for every one of them; the map is typed against `CONTRACT_ERRORS`, so a new error cannot ship without one.
 
 | error | Meaning |
 |---|---|
@@ -87,7 +87,7 @@ Every `ContractError` variant in `contracts/pentos/src/error.rs`. The names are 
 | <a id="Unauthorized"></a>`Unauthorized` | The sender is not the admin (`VerifyService`, `UpdateConfig`, `ProposeAdmin`, `Unbind`), not the pending admin (`AcceptAdmin`), not the service operator (`UpdatePolicy`, `SubmitReceipt`, `Report`), or not the agent's owner (`UpdateAgent`, `RevokeAgent`) |
 | <a id="InvalidSignature"></a>`InvalidSignature` | A signature is not 128 hex characters, does not verify, or is high-S (s > n/2). Covers the attestor's signature in `BindPrincipal` / `RefreshBinding`, the agent's in `PaySigned`, and each `RegisterAgents` entry's `sig`, which must be the agent key's signature over `pentos/reg/v1\|chain_id\|contract\|owner\|agent_pubkey` (see `signedNewAgent` in `@pentos/shared`) |
 | <a id="AttestationExpired"></a>`AttestationExpired` | The attestation's expiry is not in `(now, now + bind_ttl_max_secs]` |
-| <a id="DidAlreadyBound"></a>`DidAlreadyBound` | The DID belongs to another address whose binding is live or lapsed less than 1 day ago. After that grace day, a fresh attestation lets a new address take the DID; the old address is detached (its agents report `unbound`, its vault and bond stay withdrawable by it). The admin can also free a DID at once with `Unbind` |
+| <a id="DidAlreadyBound"></a>`DidAlreadyBound` | The DID belongs to another address whose binding is live or lapsed less than 1 day ago. After that grace day, a fresh attestation lets a new address take the DID; the old address is detached (its agents report `epoch`, its vault and bond stay withdrawable by it). The admin can also free a DID at once with `Unbind` |
 | <a id="DidUnbound"></a>`DidUnbound` | The admin unbound this address from this DID (`Unbind`); it cannot bind that DID again, even with an unexpired attestation (0.3.0) |
 | <a id="AddressAlreadyBound"></a>`AddressAlreadyBound` | The sender is already bound to a different DID |
 | <a id="NotBound"></a>`NotBound` | The sender has no principal, or it was detached from its DID (`RefreshBinding`, `SetHumanCap`, `RegisterAgents`, `Deposit`, `PostBond`); `RegisterAgents` also needs the binding to be live. `Unbind` of a DID nobody holds |
@@ -98,7 +98,7 @@ Every `ContractError` variant in `contracts/pentos/src/error.rs`. The names are 
 | <a id="BatchTooLarge"></a>`BatchTooLarge` | `RegisterAgents` with more than 50 agents |
 | <a id="InvalidScope"></a>`InvalidScope` | More than 16 scopes, or a scope that is empty, longer than 32 characters, or outside `[a-z0-9:_-]` |
 | <a id="InvalidPubkey"></a>`InvalidPubkey` | An agent or gateway pubkey that is not 66 hex characters of a 33-byte compressed secp256k1 key (`02` / `03`), or an attestor pubkey that is not such a key |
-| <a id="InvalidField"></a>`InvalidField` | Shape or range check; the field is named, e.g. `expiry` (agent expiry must be within 365 days, a pay intent within 1 day), `humans` (receipt needs `1 <= humans <= total_units`), `url` (https, or http only for `localhost` / `127.0.0.1`, at most 256 characters), `bind_ttl_max_secs` (1..=604800), `max_agents_per_principal` (1..=1000), `epoch_secs` (not 0), `denom`, `label` (at most 32 characters), `service_id` (3 to 48 of `[a-z0-9-]`), `amount` (not 0), and the 64-hex fields `did_hash`, `policy_hash`, `merkle_root`, `evidence_hash` |
+| <a id="InvalidField"></a>`InvalidField` | Shape or range check; the field is named, e.g. `expiry` (agent expiry must be within 365 days, a pay intent within 1 day), `humans` (receipt needs `1 <= humans <= total_units`), `url` (https, or http only for `localhost` / `127.0.0.1`, at most 256 characters), `bind_ttl_max_secs` (1..=604800), `max_agents_per_principal` (1..=1000), `epoch_secs` (not 0), `denom`, `label` (at most 32 characters), `service_id` (3 to 48 of `[a-z0-9-]`), `amount` (not 0), `to` (a `PaySigned` to the Pentos contract itself, whose coins no vault could ever release; 0.3.0), and the 64-hex fields `did_hash`, `policy_hash`, `merkle_root`, `evidence_hash` |
 | <a id="BadNonce"></a>`BadNonce` | `PaySigned` nonce is not the agent's last nonce + 1; `expected` gives the right one |
 | <a id="IntentExpired"></a>`IntentExpired` | The pay intent's expiry has passed |
 | <a id="AgentCapExceeded"></a>`AgentCapExceeded` | The payment would take this agent over its own daily cap |
