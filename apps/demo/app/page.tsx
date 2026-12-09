@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { HeroMock } from '@/components/landing/hero-mock';
+import { RUN_STATS } from '@/lib/run-stats';
 import { PentosMark } from '@/components/logo';
 
 export const metadata: Metadata = {
@@ -73,7 +74,7 @@ const faqs = [
   },
   {
     q: 'What happens when the human hits the kill switch?',
-    a: 'RevokeAll bumps the human’s epoch in one transaction, which invalidates every agent at once. Gateways hear the contract event over the websocket and refuse all of them; on the devnet that took 0.52 to 0.78 s for 50 agents.',
+    a: `RevokeAll bumps the human’s epoch in one transaction, which invalidates every agent at once. Gateways hear the contract event over the websocket and refuse all of them; on the devnet, from broadcast to all 50 agents refused took ${RUN_STATS.killAllRange.replace('–', ' to ')} s across ${RUN_STATS.runs} recorded runs.`,
   },
   {
     q: 'Can an MCP agent use it?',
@@ -268,7 +269,7 @@ export default function Home() {
                   <div className="absolute inset-y-0 left-0 w-[62%] rounded-full bg-brand" />
                   <div className="absolute top-1/2 left-[62%] h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-brand bg-surface" />
                 </div>
-                <div className="mt-2 text-right font-mono text-sm font-medium text-brand">0.78 s</div>
+                <div className="mt-2 text-right font-mono text-sm font-medium text-brand">{RUN_STATS.killAllRun1} s</div>
               </div>
             </BentoCard>
             <BentoCard tint="bg-gradient-to-br from-sky-50 to-white" title="Spending cap, enforced on-chain" body="Agents pay from the human’s MEC vault. The contract holds one daily cap across all of them.">
@@ -361,7 +362,7 @@ export default function Home() {
                     ['Teammate (2nd human)', 'ok · ok', 'text-emerald-700'],
                     ['50 pays · 0.1 MEC cap', '10 land · 40 revert', 'text-emerald-700'],
                     ['Scrape ×3', 'rep 500 → 400', 'text-amber-700'],
-                    ['Kill switch', '50/50 in 0.52–0.78 s', 'text-brand'],
+                    ['Kill switch', `50/50 in ${RUN_STATS.killAllRange} s`, 'text-brand'],
                   ].map(([k, v, c]) => (
                     <tr key={k} className="border-t border-line first:border-0">
                       <td className="py-2.5 text-ink-2">{k}</td>
