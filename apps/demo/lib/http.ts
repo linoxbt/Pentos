@@ -27,7 +27,8 @@ export async function guardOr503(): Promise<PentosGuard | Response> {
  * Run the Pentos guard and record the outcome for /live. Returns the refusal
  * response, or the forwarded request plus headers to copy onto the handler's response.
  */
-export type Guarded = { response: Response } | { request: Request; ctx: PentosContext; headers: Record<string, string>; who: string };
+export type Passed = { request: Request; ctx: PentosContext; headers: Record<string, string>; who: string; guard: PentosGuard };
+export type Guarded = { response: Response } | Passed;
 
 export async function pentos(req: Request): Promise<Guarded> {
   const off = notConfiguredResponse();
@@ -51,7 +52,23 @@ export async function pentos(req: Request): Promise<Guarded> {
     }
     return { response: r.response };
   }
-  return { ...r, who };
+  return { ...r, who, guard: gd };
+}
+
+/**
+ * Run the route's handler for a request the guard let through, then settle the
+ * charge: a 5xx (or a throw) refunds the human's quota. Adds the Pentos headers.
+ */
+export async function serve(r: Passed, handler: () => Response | Promise<Response>): Promise<Response> {
+  let res: Response;
+  try {
+    res = await handler();
+  } catch (e) {
+    console.error('[ticketdrop] handler failed:', (e as Error).message);
+    res = json(500, { error: 'internal' });
+  }
+  await r.guard.settle(r.ctx, res.status);
+  return withHeaders(res, r.headers);
 }
 
 export { withHeaders };

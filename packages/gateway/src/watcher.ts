@@ -33,11 +33,18 @@ export function applyEvents(cache: RegistryCache, contract: string, events: read
   for (const e of events) {
     if (!e.type.startsWith('wasm-') || attr(e, '_contract_address') !== contract) continue;
     switch (e.type) {
+      // detach: the DID moved to a new owner; unbind: the admin removed it. Either way
+      // the old owner's agents are invalid.
       case 'wasm-revoke_all':
       case 'wasm-principal_bind':
-      case 'wasm-principal_refresh': {
+      case 'wasm-principal_refresh':
+      case 'wasm-principal_detach':
+      case 'wasm-principal_unbind': {
         const owner = attr(e, 'owner');
-        if (owner) cache.evictOwner(owner), n++;
+        if (owner) {
+          cache.evictOwner(owner);
+          n++;
+        }
         break;
       }
       case 'wasm-agent_revoke':
@@ -45,17 +52,26 @@ export function applyEvents(cache: RegistryCache, contract: string, events: read
       case 'wasm-agent_register': {
         // register: drop a cached "unknown agent" so a new key works at once
         const agent = attr(e, 'agent');
-        if (agent) cache.evictAgent(agent), n++;
+        if (agent) {
+          cache.evictAgent(agent);
+          n++;
+        }
         break;
       }
       case 'wasm-report': {
         const owner = attr(e, 'owner');
-        if (owner) cache.evictOwner(owner), n++; // reputation may have changed
+        if (owner) {
+          cache.evictOwner(owner);
+          n++;
+        } // reputation may have changed
         break;
       }
       case 'wasm-policy_update': {
         const sid = attr(e, 'service_id');
-        if (sid) hooks.onPolicyUpdate?.(sid, attr(e, 'policy_hash')), n++;
+        if (sid) {
+          hooks.onPolicyUpdate?.(sid, attr(e, 'policy_hash'));
+          n++;
+        }
         break;
       }
     }

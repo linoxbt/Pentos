@@ -58,7 +58,7 @@ export function jsonLogger(opts: JsonLoggerOptions = {}): Logger {
   return { info: at(LEVELS.info), warn: at(LEVELS.warn), error: at(LEVELS.error) };
 }
 
-const REQUEST_ID = /^[A-Za-z0-9._:\-]{1,128}$/;
+const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 
 /** Accept a caller's x-request-id if it is short and plain, otherwise make one. */
 export function requestIdFrom(header: string | undefined): string {

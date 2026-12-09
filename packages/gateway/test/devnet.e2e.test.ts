@@ -17,7 +17,7 @@ import { DirectSecp256k1HdWallet } from '@cosmjs/proto-signing';
 import { GasPrice } from '@cosmjs/stargate';
 import { PentosAgent, PentosError } from '@pentos/agent';
 import { bindPayload, didHash, generateKey, signedNewAgent, signPayload, type Policy } from '@pentos/shared';
-import { createPentosGuard, IoRedisStore, PolicyHashMismatchError, policyHash, type PentosGuard } from '../src/index';
+import { createPentosGuard, PolicyHashMismatchError, policyHash, type PentosGuard } from '../src/index';
 import { pentosExpress } from '../src/adapters/express';
 import { startRedis, freePort } from './helpers';
 

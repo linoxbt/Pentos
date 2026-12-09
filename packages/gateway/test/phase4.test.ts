@@ -108,8 +108,23 @@ describe('event-driven eviction (spec 11.5)', () => {
         ev('wasm-principal_bind', { owner: 'me1ownera' }),
         ev('wasm-principal_refresh', { owner: 'me1ownera' }),
         ev('wasm-report', { owner: 'me1ownera' }),
+        ev('wasm-principal_detach', { owner: 'me1ownera' }),
+        ev('wasm-principal_unbind', { owner: 'me1ownera' }),
       ]),
-    ).toBe(7);
+    ).toBe(9);
+  });
+
+  it('a detached or unbound principal loses its cached agents at once', async () => {
+    for (const kind of ['wasm-principal_detach', 'wasm-principal_unbind']) {
+      const chain = new FakeChain();
+      const cache = new RegistryCache(chain);
+      const pk = '02' + '44'.repeat(32);
+      cache.put(pk, view(pk, { label: 'cached' }));
+      chain.agents.set(pk, view(pk, { label: 'on-chain' }));
+      expect((await cache.agent(pk))?.label).toBe('cached');
+      applyEvents(cache, CONTRACT, [ev(kind, { owner: view(pk).owner })]);
+      expect((await cache.agent(pk))?.label).toBe('on-chain');
+    }
   });
 
   it('a RevokeAll event refuses the next request at once, without waiting for the 30 s TTL', async () => {

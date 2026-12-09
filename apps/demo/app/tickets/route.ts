@@ -1,5 +1,5 @@
 import { EVENT, MODE_A_PER_KEY, mode, notConfiguredResponse, recordAttempt, sold, takeTicket } from '@/lib/demo';
-import { json, pentos, withHeaders } from '@/lib/http';
+import { json, pentos, serve } from '@/lib/http';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,13 +17,15 @@ export async function POST(req: Request): Promise<Response> {
     return json(t.reason === 'sold_out' ? 409 : 429, { error: t.reason, remaining: Math.max(0, EVENT.total - t.sold) });
   }
   // Sold out already: answer before the guard, so the human's quota is not charged for nothing.
-  // (A request racing the last ticket can still be charged: the guard has no refund.)
+  // (A request racing the last ticket is still charged: settle() refunds only 5xx.)
   if ((await sold()) >= EVENT.total) return json(409, { error: 'sold_out', remaining: 0 });
   const r = await pentos(req);
   if ('response' in r) return r.response;
-  const t = await takeTicket(`agent:${r.who}`, 0);
-  const principal = r.ctx.didHash.slice(0, 8);
-  await recordAttempt(r.who, t.ok, t.ok ? 'ok' : t.reason, { principal, owner: r.ctx.owner });
-  if (!t.ok) return withHeaders(json(409, { error: 'sold_out', remaining: 0 }), r.headers);
-  return withHeaders(json(201, { ticket: t.sold, event: EVENT.name, remaining: EVENT.total - t.sold, human: principal }), r.headers);
+  return serve(r, async () => {
+    const t = await takeTicket(`agent:${r.who}`, 0);
+    const principal = r.ctx.didHash.slice(0, 8);
+    await recordAttempt(r.who, t.ok, t.ok ? 'ok' : t.reason, { principal, owner: r.ctx.owner });
+    if (!t.ok) return json(409, { error: 'sold_out', remaining: 0 });
+    return json(201, { ticket: t.sold, event: EVENT.name, remaining: EVENT.total - t.sold, human: principal });
+  });
 }

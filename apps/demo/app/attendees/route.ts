@@ -1,5 +1,5 @@
 import { mode, notConfiguredResponse } from '@/lib/demo';
-import { json, pentos, withHeaders } from '@/lib/http';
+import { json, pentos, serve } from '@/lib/http';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,5 +13,5 @@ export async function GET(req: Request): Promise<Response> {
   if ((await mode()) === 'A') return json(403, { error: 'pentos_only' });
   const r = await pentos(req);
   if ('response' in r) return r.response;
-  return withHeaders(json(200, { attendees: 'redacted' }), r.headers);
+  return serve(r, () => json(200, { attendees: 'redacted' }));
 }
