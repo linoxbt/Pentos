@@ -23,7 +23,19 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** PENTOS_ENV_FILE=.env.devnet selects the local devnet; default is .env (ME Hub testnet). */
 const ENV_FILE = resolve(ROOT, process.env.PENTOS_ENV_FILE ?? '.env');
 loadEnv({ path: ENV_FILE });
-const NETWORK = (process.env.PENTOS_CHAIN_ID ?? 'mechain_400-1') === 'mechain_400-1' ? 'testnet' : 'devnet';
+/**
+ * deployments/<network>.json: the ME Hub testnet is "testnet", the local devnet is
+ * "devnet", and any other chain gets its own file named after its chain id, so a
+ * second network (another ME chain id, a mainnet) never overwrites the devnet record.
+ */
+function networkName(chainId: string): string {
+  if (chainId === 'mechain_400-1') return 'testnet';
+  if (/^pentos-devnet(-\d+)?$/.test(chainId)) return 'devnet';
+  const slug = chainId.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  if (!slug) throw new Error(`cannot name a deployment file after chain id "${chainId}"`);
+  return slug;
+}
+const NETWORK = networkName(process.env.PENTOS_CHAIN_ID ?? 'mechain_400-1');
 const DEPLOYMENTS = resolve(ROOT, `deployments/${NETWORK}.json`);
 /** Optimizer output first; raw Rust 1.78 build as the fallback (also passes cosmwasm-check). */
 const WASM_CANDIDATES = (name: string) => [

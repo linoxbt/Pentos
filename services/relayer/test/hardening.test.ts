@@ -298,6 +298,12 @@ describe('config and proxy', () => {
     expect(loadConfig({ ...base, TRUST_PROXY: '1' }).trustProxy).toBe(1);
     expect(() => loadConfig({ ...base, RELAYER_TRUST_PROXY: 'yes' })).toThrow(/TRUST_PROXY/);
     expect(() => loadConfig({ ...base, RELAYER_MIN_AMOUNT: '-1' })).toThrow(/MIN_AMOUNT/);
+    expect(() => loadConfig({ ...base, PORT: 'x' })).toThrow(/PORT/);
+    expect(() => loadConfig({ ...base, RELAYER_RATE_IP: 'lots' })).toThrow(/RELAYER_RATE_IP/);
+    expect(() => loadConfig({ ...base, RELAYER_MAX_QUEUED_PER_AGENT: '0' })).toThrow(/QUEUED/);
+    expect(() => loadConfig({ ...base, RELAYER_GAS_MULTIPLIER: 'NaN' })).toThrow(/GAS_MULTIPLIER/);
+    expect(() => loadConfig({ ...base, RELAYER_GAS_MULTIPLIER: '0.5' })).toThrow(/GAS_MULTIPLIER/);
+    expect(loadConfig({ ...base, RELAYER_GAS_MULTIPLIER: '1.3' }).gasMultiplier).toBe(1.3);
   });
 
   it('ignores X-Forwarded-For by default; trusts it for the configured hops', async () => {

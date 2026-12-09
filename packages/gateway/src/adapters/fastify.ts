@@ -33,8 +33,9 @@ const headerOf = (req: FastifyRequest) => (n: string) => {
  * keep the raw bytes (req.rawBody), so the signature covers exactly what was
  * sent, then runs the guard in preHandler. The Pentos headers and timestamp are
  * checked in onRequest, before any body is read, and bodies are capped at
- * maxBodyBytes. A body parsed by some other content-type parser (no rawBody)
- * is refused with 415: its bytes cannot be hashed. GET and HEAD must not carry
+ * maxBodyBytes. A body handled by some other content-type parser (no rawBody,
+ * e.g. @fastify/multipart streaming it later) is refused with 415: its bytes
+ * cannot be hashed. GET and HEAD must not carry
  * a body (400). Serves /.well-known/pentos.json and the HEAD quota probe. A 5xx
  * response refunds the request's quota. Registered without encapsulation so it
  * covers every route.
@@ -92,7 +93,11 @@ async function plugin(app: FastifyInstance, opts: PentosFastifyOptions) {
 
   app.addHook('preHandler', async (req: FastifyRequest, reply: FastifyReply) => {
     if (isPublic(req)) return;
-    const parsedElsewhere = req.rawBody === undefined && req.body !== undefined && req.body !== null;
+    // A body handled by any other parser has no rawBody: either parsed already
+    // (req.body set) or left as a stream for later (multipart). Neither can be
+    // hashed, so a request that carries a body must have come through ours.
+    const carriesBody = Number(req.headers['content-length'] ?? 0) > 0 || req.headers['transfer-encoding'] !== undefined;
+    const parsedElsewhere = req.rawBody === undefined && (carriesBody || (req.body !== undefined && req.body !== null));
     if (parsedElsewhere) {
       return reply
         .code(415)

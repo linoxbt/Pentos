@@ -240,6 +240,33 @@ describe('Merkle receipts (spec 11.6)', () => {
     expect(await s.guard.postReceipt(epoch)).toMatchObject({ root: r.root });
   });
 
+  it('proofs reuse the built tree per epoch, and a failing store is 503, not 404', async () => {
+    const writer = new FakeWriter();
+    const s = setup({ writer, watch: false });
+    await buy(s.mk());
+    await buy(s.mk({ did_hash: DID_B }));
+    const epoch = s.guard.currentEpoch();
+    const r = (await s.guard.postReceipt(epoch))!;
+    const realGet = s.store.get.bind(s.store);
+    let reads = 0;
+    s.store.get = async (k: string) => {
+      if (k.startsWith('pentos:l:')) reads++;
+      return realGet(k);
+    };
+    for (let i = 0; i < 5; i++) {
+      const res = await s.fetchImpl(`${BASE}/pentos/v1/proof/${epoch}/${DID_B}`);
+      expect(res.status).toBe(200);
+      expect((await res.json()).root).toBe(r.root);
+    }
+    expect(reads).toBe(1);
+    s.store.get = async () => {
+      throw new Error('redis down');
+    };
+    const down = await s.fetchImpl(`${BASE}/pentos/v1/proof/${epoch + 5}/${DID_B}`);
+    expect(down.status).toBe(503);
+    expect(await down.json()).toMatchObject({ error: 'store_unavailable' });
+  });
+
   it('postClosedEpochs posts each closed epoch once', async () => {
     const writer = new FakeWriter();
     const s = setup({ writer, watch: false });

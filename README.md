@@ -15,7 +15,7 @@ Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), for ME
 | M2 Attestor + console Bind/Agents | Attestor done (unit tests + devnet e2e bind with the DID stub; the ME Hub DID lookup has not been tried against a real chain). Console Bind/Agents done (devnet smoke in Chromium) |
 | M3 Gateway, SDK, TicketDrop A/B, swarm | Done: gateway + agent SDK (unit, real-Redis atomicity, adapters), TicketDrop Mode A sweeps 20, Mode B sells exactly 2 and refuses 48 with `human_quota_exhausted` (devnet e2e x3) |
 | M4 Vault/PaySigned in relayer + Allowance | Relayer + SDK `pay()` done (unit + devnet: 50 concurrent pays, exactly 10 land). Allowance screen done |
-| M5 Receipts, reports, kill switch, MCP | Kill switch (websocket; on the devnet the first agent is refused 0.34 to 0.81 s after the broadcast, see Run records), receipts + proofs, reports, MCP server (stdio + Streamable HTTP), console Usage (in-browser proof check) and Kill screens done |
+| M5 Receipts, reports, kill switch, MCP | Kill switch (websocket; on the devnet the first agent is refused 0.54 to 1.04 s after the broadcast, see Run records), receipts + proofs, reports, MCP server (stdio + Streamable HTTP), console Usage (in-browser proof check) and Kill screens done |
 | M6 /live + README run records | `/live` done (with a replay of a recorded run); devnet run records below; deployed as one Netlify site with no chain, attestor, relayer or Redis connected. Testnet records and the video wait on ME Hub endpoints ([docs/RUNBOOK.md](docs/RUNBOOK.md)) |
 
 ## Repository layout
@@ -127,7 +127,7 @@ Tests: `pnpm --filter @pentos/gateway test` (every error code, boot check, Expre
 
 The guard also runs the rest of spec 11:
 
-- **Kill switch (11.5).** With `chain.ws` set, the guard subscribes to `tm.event='Tx' AND execute._contract_address='<pentos>'` and evicts cached agents on `wasm-revoke_all`, `wasm-agent_revoke`, `wasm-agent_update`, `wasm-agent_register`, `wasm-principal_bind`, `wasm-principal_refresh`, `wasm-principal_detach`, `wasm-principal_unbind` and `wasm-report`; `wasm-policy_update` makes it re-check its policy hash. Measured on the devnet: see **Run records** (all 50 agents refused 0.64 to 1.07 s after the RevokeAll broadcast, block time included). While the websocket is down, agents active in the last 60 s are re-read every 2 s; with neither working for 30 s the guard answers `503 registry_unavailable`.
+- **Kill switch (11.5).** With `chain.ws` set, the guard subscribes to `tm.event='Tx' AND execute._contract_address='<pentos>'` and evicts cached agents on `wasm-revoke_all`, `wasm-agent_revoke`, `wasm-agent_update`, `wasm-agent_register`, `wasm-principal_bind`, `wasm-principal_refresh`, `wasm-principal_detach`, `wasm-principal_unbind` and `wasm-report`; `wasm-policy_update` makes it re-check its policy hash. Measured on the devnet: see **Run records** (all 50 agents refused 0.85 to 1.34 s after the RevokeAll broadcast, block time included). While the websocket is down, agents active in the last 60 s are re-read every 2 s; with neither working for 30 s the guard answers `503 registry_unavailable`.
 - **Receipts (11.6).** With `operator` set, each epoch's usage is posted 30 s (`receipts.graceSecs`) after the epoch ends: the usage is snapshotted once per epoch (so a retry posts exactly the same leaves), built into a sorted-leaf, sortPairs sha256 Merkle tree and sent as `SubmitReceipt`; a lease lock in the store lets only one instance post. Once the chain holds the same root, the guard keeps the leaves for 30 days and serves `GET /pentos/v1/proof/{epoch}/{did_hash}` → `{units, leaf, proof[], root}`. `verifyProof(leaf, proof, root)` checks it against `Receipt.merkle_root`. Empty epochs are skipped; `receipts.epochSecs` must equal the contract's `epoch_secs` (checked at boot), and the contract refuses the epoch still in progress (`FutureEpoch`).
 - **Reports (11.7).** `guard.report({ agent, reason, evidence })` stores RFC 8785 canonical evidence JSON for 90 days (retrievable with `guard.evidence(hash)`), and submits `Report` with its sha256. Three `scope_denied` from one agent within 60 s fire a report automatically, at most once per agent per 10 minutes. Error codes are documented in [docs/ERRORS.md](docs/ERRORS.md).
 
@@ -299,7 +299,7 @@ The swarm reads its agents from `apps/demo/agents.json` (`--agents-file` to chan
 
 ## Run records
 
-Local devnet `pentos-devnet-1`, 2026-12-09 20:25 UTC. Contract `me1kj8q8g2pmhnagmfepp9jh9g2mda7gzd0m5zdq0s08ulvac8ck4dqewkvd0` (code ID 4; store `3C7DACE2EA2F57836941A1492730C75EE188E0E71F705C297F15C35B3E913A4D`, instantiate `A7C7B65E063C22C8339A0080698F81EE0590DB5D6D948D81E0AC2A080D69B7FB`), 30 s receipt epochs. These tables come from `deployments/devnet-runs.json`, which `pnpm --filter @pentos/demo e2e` writes; the landing page reads its numbers from the same file. These runs used contract 0.2.0; 0.3.0 changes no outcome they assert. Testnet records go here once ME Hub is reachable ([docs/RUNBOOK.md](docs/RUNBOOK.md) step 9).
+Local devnet `pentos-devnet-1`, 2026-12-09 20:55 UTC. Contract `me1sthrn5ep8ls5vzz8f9gp89khhmedahhdqd244dh9uqzk3hx2pzrsxzpnwa` (crate 0.3.0, code ID 5; store `751EFCA28B92B0D888CE72F59E139418730F02E132B90A8EA11A1A8DADB0425C`, instantiate `6B9B826575E2B682E4E1BEE915A6374F6257676686038EB95635877170AE11E5`), 30 s receipt epochs. These tables come from `deployments/devnet-runs.json`, which `pnpm --filter @pentos/demo e2e` writes; the landing page reads its numbers from the same file. Testnet records go here once ME Hub is reachable ([docs/RUNBOOK.md](docs/RUNBOOK.md) step 9).
 
 Outcome, identical in all three runs:
 
@@ -315,22 +315,22 @@ Outcome, identical in all three runs:
 
 | Tx | Run 1 | Run 2 | Run 3 |
 |---|---|---|---|
-| BindPrincipal | `F6812454789B7E640FB1E2D4E7DE12390878C18B59852D0A91ABB1AD17D62FB2` | `6BFD7A3CCB34C08400E308D6588EF319D4871F668AA24A4D003B8F6DE8AB9A97` | `6B54777150525EDF612CFC9663822ECFF23B5E909E4E0C1FAECC712AC09F670D` |
-| RegisterAgents x50 | `47D455B09254CBE9DD90C691A639336C6237A2AC9CE16DDA28058C96A30686A3` | `5F03767BD05AB4413BD5F1BE76287BF003E61879CF51A9F6543C7022A84956A0` | `ADB5B6A66556B3E63B3C286029239EDB2CAA5380C35CD09625912C03D872FB6E` |
-| RegisterService | `D64C150E7051591453681D2523BBB7BA9572968BBA0D3AED70061EFEB7CBD6CF` | `F12835F68FDACC3B0A9A520CB325526DD29F29095A47C18D1A6533BFC006FD7C` | `97F5819E7F1473C8A60D3FE2D637A7D194FC5E6CC0FB408C19A1B273D1D6A831` |
-| VerifyService | `DB98C1F25E7A551FE3C2E876C3D7BB06D4351CEEED9B1E1DDB8C53E1AB0A6810` | `D6F36EC255BE1B90B57C793B16EB9426522D304933C91B9B8B0352F2C1A0D217` | `67A216B1CEE5F4534579D529D34F0A5B54E46AA11C41D0D1D7CA83DED9D4CA2D` |
-| PaySigned (one of the 10) | `4874714876B6454B8FF554F46722051822A4FA7124C328CC4ADD17CE9473E5B0` | `B7F024742D89A852E5DE0D552B47173AA9E9E458CA16CECB3DA07E9C80A0AE19` | `40E249044BBA63D74686DE30AA41ABD070918CDB2FA776A56D751843BF8A1A0E` |
-| Report (auto, 3 x scope_denied) | `5FCD930ABAA0ADE35E7F083266FF872AD78E8C1EC23AF5D433A85B790186919A` | `EA512D87B0516CFE234429D87F165DF869E2C95915971B6DF74C5D1CBBE90874` | `0EF56F15090083AFACD0D971F298B2973588AC1293BEB4CC96D5F46C53AC461E` |
-| SubmitReceipt | `7014B38A19454BB9EA4F9A5953FFD7A57DA7023699DA421566ABCD963F12BDC4` | `C87A7091E76FE40B30DF0CBA38E51A906600AABE674776447A757465BC373496` | `61358F7E3961C5BD8E2065A22D7E104155666E09CE9B6D127B00C77140D2F77F` |
-| RevokeAll | `B93CC55E47E8A4E736EA4D05F1891EE1C53FDBC4804641FAD657A2C1CE5880E2` | `3D4ED970580917B8367DCDA51C13CBFE9C749689579475E625A840C87772307E` | `F31B25712C35AF2F4AD308C670233DB89571ECDD51F87D66C079F50E68BC2C27` |
+| BindPrincipal | `C9D7EDE9DADE1C9963A6827D3CD0A4E6D8249136C646261D704008BF80740654` | `8A06787AC4095BEAFF4050B9081C1D3FA3D489289466E36737A5C5EC4E3C7CDC` | `8D4C4284064A24E8A27F185CB3C33A6F06C36216DEDECA6ABFCAEA5648C639C4` |
+| RegisterAgents x50 | `5353EA68AEFF28B90864BB353D09E38619091B518B7811799103F2ED7540CDB8` | `F355C7926374956F14A853B67315F2294A47E1F09AA4D3F84ED9584331A11DFE` | `7692D504C2BB01E33E3360620E218B91D9E6F3C36AC6C3551DC6E273146895C7` |
+| RegisterService | `2C0BC8590B09BE9B1771D13CE6AD3B3C050C31B7A94148433571DD010B62579A` | `80F9B5A13EF107990507E2D947E336493C2E7ECE5FBC15CB4262501CB5AB5F77` | `8979EE0A0289BD79749CAE5411B2D671431FEA1B9EB8ECC6C5E8C382EE9BFFAD` |
+| VerifyService | `EF41DF826833A403FDB3E80B977911321C9A2E1C48481CD8CD350F7FF3FF8147` | `FE8B93CE47A30A5B370D9E1110D7FA955888D014256B5E3D5E6E140B431B6557` | `AC584A6472A8B37FE349B58459C3F2EB0F04671B512C01676911BD15417F03D5` |
+| PaySigned (one of the 10) | `C5FEE8BE0ADB854B9E43ADF587DBD462D51E646A56781D283B0B328C41570A71` | `B1269BB83455FF044319B1DC8336F03F1925AB98CEED01BAA1FD086FD5895A70` | `CED0757DF6BEADA1A32A7C92A3EA0D82C2CEDB337F953F5FDCFA0EA9DF085FD6` |
+| Report (auto, 3 x scope_denied) | `D6F74EF51482BC22044747E73DDF3CA2FE17EE82728BDA881A4980728B97D3B0` | `2F6F31B2E04AFBBEF47DF421EAEC3E7CAB6DE42D7CDE823FF58B77E9FD6FD1EA` | `76C4E0E3D2985FEDA6181840A65ACB9649CEB2F24219BACCC2012BE21CC4AA62` |
+| SubmitReceipt | `2A6E34BC7A66166B1327747B6792DB3E16C9E9F5F87061227B92077950D0C87D` | `D644D1F8FA1C5B1205BF5A5A00A92A100E2067C58A9EB278AA5531266CC60EA3` | `ADEE65AA7533027885BD32A2FDF20699281F25DCFFACBC8F6F735C7626C29657` |
+| RevokeAll | `1D7A2D43CCE73DC2B19684A022CC2267D8D4B8852605B367C4B85AE7EAD8F56F` | `3241927DE454744CC0EA28E8296221A68F6C4F10CA3E94F4546EBA0C42B619CC` | `D914B7669CC5242CBCF1CBFE77F27BE9CDE8F1928E91E54ADC99ACB680C780AC` |
 
 | Timing (ms) | Run 1 | Run 2 | Run 3 |
 |---|---|---|---|
-| Mode A, 100 requests | 286 | 316 | 253 |
-| Mode B, 53 requests | 637 | 747 | 540 |
-| 50 concurrent pays, until all 50 settle | 1460 | 2013 | 1351 |
-| RevokeAll broadcast to first refusal | 806 | 342 | 762 |
-| RevokeAll broadcast to all 50 refused | 1066 | 644 | 1031 |
+| Mode A, 100 requests | 312 | 288 | 248 |
+| Mode B, 53 requests | 577 | 561 | 553 |
+| 50 concurrent pays, until all 50 settle | 1604 | 1525 | 1268 |
+| RevokeAll broadcast to first refusal | 1036 | 538 | 992 |
+| RevokeAll broadcast to all 50 refused | 1321 | 848 | 1339 |
 
 The kill-switch times run from the broadcast, so they include waiting for the block (about 1 s on the devnet). Gateways refuse an agent as soon as they see the RevokeAll event.
 

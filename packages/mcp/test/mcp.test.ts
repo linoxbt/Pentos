@@ -368,3 +368,22 @@ describe('config', () => {
     expect(() => assertHttpSafe(loadConfig({ PENTOS_AGENT_KEY: SK }), {})).not.toThrow();
   });
 });
+
+describe('config warnings (verification must not be silently off)', async () => {
+  const { configWarnings, loadConfig } = await import('../src/config');
+  const KEY = 'a'.repeat(64);
+
+  it('warns when the registry cannot be read and no explicit choice was made', () => {
+    expect(configWarnings(loadConfig({ PENTOS_AGENT_KEY: KEY }))).toEqual([expect.stringMatching(/service verification is OFF/)]);
+  });
+
+  it('is quiet with a chain reader, or with an explicit opt-out', () => {
+    expect(configWarnings(loadConfig({ PENTOS_AGENT_KEY: KEY, PENTOS_RPC: 'http://rpc', PENTOS_CONTRACT: 'me1c' }))).toEqual([]);
+    expect(configWarnings(loadConfig({ PENTOS_AGENT_KEY: KEY, PENTOS_VERIFY_SERVICE: '0' }))).toEqual([]);
+  });
+
+  it('flags a forced verification that can never pass, and a bad port', () => {
+    expect(configWarnings(loadConfig({ PENTOS_AGENT_KEY: KEY, PENTOS_VERIFY_SERVICE: '1' }))).toEqual([expect.stringMatching(/no_chain_reader/)]);
+    expect(() => loadConfig({ PENTOS_AGENT_KEY: KEY, PORT: 'http' })).toThrow(/PORT/);
+  });
+});

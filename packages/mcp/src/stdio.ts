@@ -10,7 +10,7 @@
 import { config as loadEnv } from 'dotenv';
 import { resolve } from 'node:path';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { loadConfig } from './config';
+import { configWarnings, loadConfig } from './config';
 import { agentFromConfig } from './agent';
 import { createPentosMcpServer } from './server';
 
@@ -20,4 +20,5 @@ const agent = agentFromConfig(cfg);
 const log = (msg: string, data?: object) => process.stderr.write(`[pentos-mcp] ${msg} ${data ? JSON.stringify(data) : ''}\n`);
 const server = createPentosMcpServer({ agent, allowedHosts: cfg.allowedHosts, log });
 await server.connect(new StdioServerTransport());
+for (const w of configWarnings(cfg)) log(`WARNING ${w}`);
 log('ready', { agent: agent.pubkeyHex, allowed_hosts: cfg.allowedHosts });

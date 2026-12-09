@@ -65,6 +65,20 @@ function int(env: Record<string, string | undefined>, k: string, def: number, mi
   return n;
 }
 
+function port(env: Record<string, string | undefined>, def: number): number {
+  const n = int(env, 'PORT', def, 0);
+  if (n > 65535) throw new Error('PORT must be 0..65535');
+  return n;
+}
+
+function float(env: Record<string, string | undefined>, k: string, def: number, min: number, max: number): number {
+  const raw = env[k];
+  if (raw === undefined || raw === '') return def;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < min || n > max) throw new Error(`${k} must be a number ${min}..${max}`);
+  return n;
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): RelayerConfig {
   const need = (k: string) => {
     const v = env[k];
@@ -86,16 +100,16 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     denom: env.PENTOS_DENOM ?? 'umec',
     decimals,
     gasPrice,
-    gasMultiplier: Number(env.RELAYER_GAS_MULTIPLIER ?? 1.5),
+    gasMultiplier: float(env, 'RELAYER_GAS_MULTIPLIER', 1.5, 1, 5),
     mnemonic: need('RELAYER_MNEMONIC'),
     host: env.HOST ?? '0.0.0.0',
-    port: Number(env.PORT ?? 8788),
+    port: port(env, 8788),
     corsOrigins: parseCors('RELAYER_CORS_ORIGINS', env),
     trustProxy: parseTrustProxy(env.RELAYER_TRUST_PROXY ?? env.TRUST_PROXY),
     rateLimit: {
       // the demo swarm sends 50 pays from one host at once
-      perIpPerMin: Number(env.RELAYER_RATE_IP ?? 600),
-      perAgentQueued: Number(env.RELAYER_MAX_QUEUED_PER_AGENT ?? 5),
+      perIpPerMin: int(env, 'RELAYER_RATE_IP', 600, 1),
+      perAgentQueued: int(env, 'RELAYER_MAX_QUEUED_PER_AGENT', 5, 1),
     },
     budget: {
       windowMs: int(env, 'RELAYER_BUDGET_WINDOW_SECS', DEFAULT_BUDGET.windowMs / 1000, 1) * 1000,

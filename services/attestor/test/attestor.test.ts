@@ -350,6 +350,14 @@ describe('config safety', () => {
     expect(() => loadConfig({ ...base, ATTESTOR_TTL_SECS: '700000' })).toThrow();
   });
 
+  it('rejects non-numeric ports and rate limits instead of running with NaN', () => {
+    expect(() => loadConfig({ ...base, PORT: 'abc' })).toThrow(/PORT/);
+    expect(() => loadConfig({ ...base, PORT: '70000' })).toThrow(/PORT/);
+    expect(() => loadConfig({ ...base, ATTESTOR_RATE_IP: 'ten' })).toThrow(/ATTESTOR_RATE_IP/);
+    expect(() => loadConfig({ ...base, ATTESTOR_RATE_ADDRESS: '0' })).toThrow(/ATTESTOR_RATE_ADDRESS/);
+    expect(loadConfig({ ...base, PORT: '9000', ATTESTOR_RATE_IP: '20' })).toMatchObject({ port: 9000, rateLimit: { perIpPerMin: 20 } });
+  });
+
   it('policy defaults: active DIDs only, no minimum KYC level, sub-account lookup on, no proxy trust', () => {
     const c = loadConfig(base);
     expect([...c.policy.allowedStatuses]).toEqual(['DID_STATUS_ACTIVE']);

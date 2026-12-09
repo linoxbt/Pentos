@@ -57,6 +57,14 @@ export function parseTrustProxy(raw: string | undefined): number {
   return n;
 }
 
+function int(env: Record<string, string | undefined>, k: string, def: number, min: number, max = Number.MAX_SAFE_INTEGER): number {
+  const raw = env[k];
+  if (raw === undefined || raw === '') return def;
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < min || n > max) throw new Error(`${k} must be an integer ${min}..${max}`);
+  return n;
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): AttestorConfig {
   const need = (k: string) => {
     const v = env[k];
@@ -109,12 +117,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     stubAllow: env.PENTOS_DID_STUB_ALLOW ? new Set(env.PENTOS_DID_STUB_ALLOW.split(',').map((s) => s.trim()).filter(Boolean)) : undefined,
     ttlSecs,
     host: env.HOST ?? '0.0.0.0',
-    port: Number(env.PORT ?? 8787),
+    port: int(env, 'PORT', 8787, 0, 65535),
     corsOrigins: parseCors('ATTESTOR_CORS_ORIGINS', env),
     trustProxy: parseTrustProxy(env.ATTESTOR_TRUST_PROXY ?? env.TRUST_PROXY),
     rateLimit: {
-      perIpPerMin: Number(env.ATTESTOR_RATE_IP ?? 10),
-      perAddressPerMin: Number(env.ATTESTOR_RATE_ADDRESS ?? 3),
+      perIpPerMin: int(env, 'ATTESTOR_RATE_IP', 10, 1),
+      perAddressPerMin: int(env, 'ATTESTOR_RATE_ADDRESS', 3, 1),
     },
     policy: { allowedStatuses: new Set(statuses), minKycLevel },
     subAccountLookup: env.ATTESTOR_SUBACCOUNT_LOOKUP !== '0',

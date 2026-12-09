@@ -152,6 +152,16 @@ async function main() {
   const file = JSON.parse(readFileSync((await download.path())!, 'utf8')) as { owner: string; agents: Array<{ label: string; agent_pubkey: string; private_key: string }> };
   if (file.owner !== address || file.agents.length !== 3) throw new Error('agents.json has the wrong owner or count');
   for (const a of file.agents) if (pubkeyFromPrivate(a.private_key) !== a.agent_pubkey) throw new Error('agents.json key mismatch');
+  // in-app navigation asks first while keys are on screen; declining keeps them
+  let asked = '';
+  page.once('dialog', (d: { message(): string; dismiss(): Promise<void> }) => {
+    asked = d.message();
+    void d.dismiss();
+  });
+  await nav('Usage');
+  await page.getByTestId('keys-once').waitFor(T);
+  if (!/not saved anywhere/.test(asked)) throw new Error('leaving the page with unsaved keys did not ask first');
+  if (!new URL(page.url()).pathname.endsWith('/console/agents')) throw new Error(`navigated away with unsaved keys: ${page.url()}`);
   // keys come before the tx: nothing is registered until the human confirms they saved them
   const registerBtn = page.getByRole('button', { name: 'Register 3 agents' });
   if (!(await registerBtn.isDisabled())) throw new Error('Register is enabled before "I saved the keys" is ticked');

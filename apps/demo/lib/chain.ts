@@ -5,6 +5,7 @@ import type { OfflineSigner } from '@cosmjs/proto-signing';
 import {
   parseContractError,
   type AgentView,
+  type ContractErrorName,
   type ConfigResponse,
   type ExecuteMsg,
   type PrincipalView,
@@ -106,9 +107,11 @@ export async function blockTime(height: number): Promise<string | undefined> {
 }
 
 /** What each contract error means to the human using the console. */
-export const FRIENDLY: Partial<Record<string, string>> = {
+/** One message per contract error; typed so a new contract error cannot ship without one. */
+export const FRIENDLY: Record<ContractErrorName, string> = {
   Unauthorized: 'This wallet is not allowed to do that',
-  InvalidSignature: 'The attestation signature did not verify; check the attestor and contract match',
+  InvalidSignature:
+    'A signature did not verify: the attestation (attestor key and contract must match) or an agent key\'s registration proof. Nothing was changed',
   AttestationExpired: 'The ME ID check expired; try again',
   DidAlreadyBound: 'This ME ID is already bound to another address',
   DidUnbound: 'The admin unbound this wallet from that ME ID; bind it from another wallet',
@@ -116,16 +119,27 @@ export const FRIENDLY: Partial<Record<string, string>> = {
   NotBound: 'Bind your ME ID first',
   AgentExists: 'One of these agent keys is already registered',
   AgentNotFound: 'Agent not found',
+  AgentInvalid: 'That agent can no longer act: it is revoked or expired, or its owner is no longer bound',
   TooManyAgents: 'You have reached the maximum number of active agents',
   BatchTooLarge: 'At most 50 agents per transaction',
   InvalidScope: 'One of the scopes is not allowed',
   InvalidPubkey: 'Invalid agent public key',
   InvalidField: 'One of the values is out of range',
+  BadNonce: 'The payment nonce is out of date (another payment went first); retry',
+  IntentExpired: 'The signed payment expired before it reached the chain; retry',
+  AgentCapExceeded: 'This agent has reached its daily spending cap',
+  HumanCapExceeded: 'Your daily spending cap for all agents is reached',
   InsufficientVault: 'The vault does not hold that much',
+  InsufficientBond: 'The bond is too small for that',
   WrongDenom: 'Deposits must be in MEC',
+  ServiceExists: 'A service with that id is already registered',
+  ServiceNotFound: 'No service with that id is registered',
+  ReceiptExists: 'A receipt for that epoch was already posted',
+  FutureEpoch: 'That epoch has not ended yet',
+  PipeInField: 'Labels and other text fields cannot contain the | character',
   NonPayable: 'This action does not take funds; send it without MEC attached',
   EmptyBatch: 'Add at least one agent',
-  PipeInField: 'Labels and other text fields cannot contain the | character',
+  InvalidMigration: 'The contract migration was refused',
 };
 
 export class TxError extends Error {

@@ -29,6 +29,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const host = env.HOST ?? '127.0.0.1';
   const token = env.PENTOS_MCP_TOKEN || undefined;
   const verify = env.PENTOS_VERIFY_SERVICE;
+  const rawPort = env.PORT ?? '8790';
+  const port = Number(rawPort);
+  if (!/^\d+$/.test(rawPort) || port > 65535) throw new Error('PORT must be an integer 0..65535');
   return {
     agentKey: key,
     rpc: env.PENTOS_RPC,
@@ -36,9 +39,27 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     chainId: env.PENTOS_CHAIN_ID,
     relayerUrl: env.PENTOS_RELAYER_URL,
     allowedHosts: list(env.PENTOS_ALLOWED_HOSTS),
-    http: { host, port: Number(env.PORT ?? 8790), token, publicHosts: list(env.PENTOS_MCP_PUBLIC_HOSTS) },
+    http: { host, port, token, publicHosts: list(env.PENTOS_MCP_PUBLIC_HOSTS) },
     verifyService: verify === '0' || verify === 'false' ? false : verify === '1' || verify === 'true' ? true : undefined,
   };
+}
+
+/**
+ * Startup warnings. Service verification (audit S9) only runs when the agent can
+ * read the registry, so a missing PENTOS_RPC / PENTOS_CONTRACT turns it off; say
+ * so instead of failing open quietly. PENTOS_VERIFY_SERVICE=0 is the explicit opt-out.
+ */
+export function configWarnings(cfg: McpConfig): string[] {
+  const out: string[] = [];
+  if (cfg.verifyService === undefined && !(cfg.rpc && cfg.contract)) {
+    out.push(
+      'service verification is OFF: PENTOS_RPC and PENTOS_CONTRACT are not both set, so a host can claim any service id. Set them, or PENTOS_VERIFY_SERVICE=0 to accept this.',
+    );
+  }
+  if (cfg.verifyService === true && !(cfg.rpc && cfg.contract)) {
+    out.push('PENTOS_VERIFY_SERVICE=1 needs PENTOS_RPC and PENTOS_CONTRACT: every paid call will be refused with no_chain_reader.');
+  }
+  return out;
 }
 
 /**

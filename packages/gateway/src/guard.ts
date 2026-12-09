@@ -24,7 +24,7 @@ import {
 import { createStore, type PentosStore, type QuotaArgs, type StoreConfig } from './store';
 import { CosmWasmChainReader, RegistryCache, RegistryUnavailableError, withTimeout, type ChainReader, type CachedAgentView } from './registry';
 import { CometEventSource, RegistryWatcher, type EventSource } from './watcher';
-import { buildReceipt, proofFor, type BuiltReceipt, type ReceiptLeaf, type UsageProof } from './receipts';
+import { buildReceipt, ProofIndex, type BuiltReceipt, type ReceiptLeaf, type UsageProof } from './receipts';
 import { CosmWasmChainWriter, type ChainWriter, type OperatorConfig } from './operator';
 import { jsonLogger, requestIdFrom, silentLogger, type Logger } from './log';
 import canonicalize from 'canonicalize';
@@ -214,6 +214,8 @@ export class PentosGuard {
   private readonly receiptGrace: number;
   private readonly registryBudget: number;
   private readonly docsUrl: string;
+  /** built proof trees by epoch, most recently used last */
+  private readonly proofIndexes = new Map<number, ProofIndex>();
   private store?: PentosStore;
   private gatewayPubkey = '';
   private service?: ServiceView;
@@ -263,7 +265,7 @@ export class PentosGuard {
     this.receiptGrace = opts.receipts?.graceSecs ?? 30;
     this.registryBudget = opts.registryBudgetMs ?? 8000;
     this.maxBodyBytes = opts.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
-    this.docsUrl = opts.docsUrl ?? 'https://github.com/linoxbt/pentos/blob/main/docs/ERRORS.md';
+    this.docsUrl = opts.docsUrl ?? 'https://github.com/linoxbt/Pentos/blob/main/docs/ERRORS.md';
     this.gatewayPubkey = opts.gatewayPubkey ?? '';
     if (opts.registry instanceof RegistryCache) this.registry = opts.registry;
     else {
@@ -594,12 +596,26 @@ export class PentosGuard {
     return { root, totalUnits, humans, txHash };
   }
 
-  /** GET /pentos/v1/proof/{epoch}/{did_hash} body, or null. */
+  /**
+   * GET /pentos/v1/proof/{epoch}/{did_hash} body, or null when there is no such
+   * proof. Throws when the store cannot be read. Stored leaves never change, so
+   * the built tree is cached per epoch (a few recent epochs).
+   */
   async proof(epoch: number, didHash: string): Promise<UsageProof | null> {
     await this.ready();
-    const raw = await this.store!.get(this.leavesKey(epoch));
-    if (!raw) return null;
-    return proofFor(JSON.parse(raw) as ReceiptLeaf[], epoch, didHash.toLowerCase());
+    let idx = this.proofIndexes.get(epoch);
+    if (!idx) {
+      const raw = await this.store!.get(this.leavesKey(epoch));
+      if (!raw) return null;
+      idx = new ProofIndex(JSON.parse(raw) as ReceiptLeaf[], epoch);
+      this.proofIndexes.set(epoch, idx);
+      while (this.proofIndexes.size > 8) this.proofIndexes.delete(this.proofIndexes.keys().next().value!);
+    } else {
+      // most recently used last
+      this.proofIndexes.delete(epoch);
+      this.proofIndexes.set(epoch, idx);
+    }
+    return idx.get(didHash.toLowerCase());
   }
 
   // ------------------------------------------------------------ reports (11.7)
@@ -684,7 +700,13 @@ export class PentosGuard {
     }
     const m = PROOF_PATH.exec(path);
     if (m) {
-      const p = await this.proof(Number(m[1]), m[2]!).catch(() => null);
+      let p: UsageProof | null;
+      try {
+        p = await this.proof(Number(m[1]), m[2]!);
+      } catch (err) {
+        this.log.warn({ epoch: Number(m[1]), err: String((err as Error)?.message ?? err) }, 'pentos proof lookup failed');
+        return { status: 503, body: { error: 'store_unavailable' }, headers: { ...cache('no-store'), 'retry-after': '5' } };
+      }
       return p
         ? { status: 200, body: p, headers: cache('public, max-age=300') }
         : { status: 404, body: { error: 'no_proof' }, headers: cache('no-store') };

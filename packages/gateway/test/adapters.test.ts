@@ -185,6 +185,8 @@ function limitedApps(kind: 'express' | 'fastify') {
       await app.register(pentosFastify, { guard: g.guard, maxBodyBytes: max });
       // a parser that does not keep raw bytes: its bodies cannot be verified
       app.addContentTypeParser('application/x-custom', { parseAs: 'string' }, (_req, body, done) => done(null, { custom: body }));
+      // what @fastify/multipart does: leave the stream for the handler, body stays undefined
+      app.addContentTypeParser('multipart/form-data', (_req, _payload, done) => done(null));
       app.post('/tickets', async (_req, reply) => reply.code(fail ? 500 : 201).send({ ok: !fail }));
       app.get('/events', async () => ({ ok: true }));
       base = await app.listen({ port: 0, host: '127.0.0.1' });
@@ -269,5 +271,20 @@ describe.each(['express', 'fastify'] as const)('%s adapter: limits and canonical
     });
     expect(r.status).toBe(415);
     expect(JSON.parse(r.body)).toMatchObject({ error: 'unsupported_body' });
+  });
+
+  it.runIf(kind === 'fastify')('415 for a streamed body (multipart) signed as if it were empty', async () => {
+    const a = t.g.mk();
+    const before = (await t.g.guard.humanUsage(view('x').did_hash)).used;
+    const r = await raw(t.base(), {
+      method: 'POST',
+      path: '/tickets',
+      headers: { ...signed(a, 'POST', '/tickets', ''), 'content-type': 'multipart/form-data; boundary=x' },
+      chunks: [Buffer.from('--x\r\nContent-Disposition: form-data; name="f"\r\n\r\nunsigned\r\n--x--\r\n')],
+      declaredLength: 66,
+    });
+    expect(r.status).toBe(415);
+    expect(JSON.parse(r.body)).toMatchObject({ error: 'unsupported_body' });
+    expect((await t.g.guard.humanUsage(view('x').did_hash)).used).toBe(before);
   });
 });

@@ -72,6 +72,6 @@ wasm-receipt:           _contract_address service_id epoch root units humans
 wasm-report:            _contract_address service_id agent owner evidence_hash id counted
 ```
 
-The gateway subscribes with `tm.event='Tx' AND execute._contract_address='<pentos>'` on `ws://127.0.0.1:26657` (CosmJS adds `/websocket`). CometBFT 0.37 sends attributes as plain strings. On this devnet the first agent is refused at the gateway 0.34 to 0.81 s after the RevokeAll broadcast and all 50 within 0.64 to 1.07 s, block time included (README **Run records**).
+The gateway subscribes with `tm.event='Tx' AND execute._contract_address='<pentos>'` on `ws://127.0.0.1:26657` (CosmJS adds `/websocket`). CometBFT 0.37 sends attributes as plain strings. On this devnet the first agent is refused at the gateway 0.54 to 1.04 s after the RevokeAll broadcast and all 50 within 0.85 to 1.34 s, block time included (README **Run records**).
 
 Run every devnet suite in turn with `pnpm e2e` (they share the deployer account, so they must not run in parallel).

@@ -58,17 +58,34 @@ export interface UsageProof {
 }
 
 export function proofFor(leaves: ReceiptLeaf[], epoch: number, didHash: string): UsageProof | null {
-  const l = leaves.find((x) => x.did_hash === didHash);
-  if (!l) return null;
-  const t = tree(leaves);
-  return {
-    epoch,
-    did_hash: l.did_hash,
-    units: l.units,
-    leaf: l.leaf,
-    proof: t.getProof(Buffer.from(hexToBytes(l.leaf))).map((p) => p.data.toString('hex')),
-    root: t.getRoot().toString('hex'),
-  };
+  return new ProofIndex(leaves, epoch).get(didHash);
+}
+
+/** One epoch's tree, built once and asked for many proofs (the proof endpoint is public). */
+export class ProofIndex {
+  private readonly t: ReturnType<typeof tree>;
+  private readonly byDid: Map<string, ReceiptLeaf>;
+  private readonly root: string;
+  constructor(
+    leaves: ReceiptLeaf[],
+    readonly epoch: number,
+  ) {
+    this.t = tree(leaves);
+    this.root = this.t.getRoot().toString('hex');
+    this.byDid = new Map(leaves.map((l) => [l.did_hash, l]));
+  }
+  get(didHash: string): UsageProof | null {
+    const l = this.byDid.get(didHash);
+    if (!l) return null;
+    return {
+      epoch: this.epoch,
+      did_hash: l.did_hash,
+      units: l.units,
+      leaf: l.leaf,
+      proof: this.t.getProof(Buffer.from(hexToBytes(l.leaf))).map((p) => p.data.toString('hex')),
+      root: this.root,
+    };
+  }
 }
 
 /** Verify a sorted-pairs sha256 Merkle proof. Anyone can run this against Receipt.merkle_root. */

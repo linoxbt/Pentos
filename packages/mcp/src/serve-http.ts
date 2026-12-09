@@ -7,7 +7,7 @@
  */
 import { config as loadEnv } from 'dotenv';
 import { resolve } from 'node:path';
-import { assertHttpSafe, httpHostPolicy, loadConfig } from './config';
+import { assertHttpSafe, httpHostPolicy, loadConfig, configWarnings } from './config';
 import { agentFromConfig } from './agent';
 import { createPentosMcpServer } from './server';
 import { createHttpServer } from './http';
@@ -18,6 +18,7 @@ assertHttpSafe(cfg);
 const agent = agentFromConfig(cfg);
 const log = (msg: string, data?: object) => console.log(JSON.stringify({ msg, ...data }));
 const hostPolicy = httpHostPolicy(cfg);
+for (const w of configWarnings(cfg)) log('warning', { warning: w });
 const http = createHttpServer(() => createPentosMcpServer({ agent, allowedHosts: cfg.allowedHosts, log }), {
   token: cfg.http.token,
   ...hostPolicy,

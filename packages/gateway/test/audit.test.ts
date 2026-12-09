@@ -287,6 +287,13 @@ describe('S2: bounded caches and fan-out', () => {
     expect(await watcher.poll()).toBe(true);
     expect(chain.calls.agent).toBe(10);
     expect(chain.maxInflight).toBeLessThanOrEqual(3);
+    // the 40 past the budget were not re-checked, so they are not served from cache either
+    chain.gate = undefined;
+    chain.calls.agent = 0;
+    await cache.agent(randomPk(49)); // most recent: refreshed by the poll, still cached
+    expect(chain.calls.agent).toBe(0);
+    await cache.agent(randomPk(0)); // oldest: evicted, read from the chain again
+    expect(chain.calls.agent).toBe(1);
   });
 
   it('chain loads are limited to maxConcurrentLoads at once', async () => {

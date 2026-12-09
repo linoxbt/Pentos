@@ -57,7 +57,7 @@ Spec 6.3.5, 6.3.6, 11.5-11.7 (M5)
 - [x] CometBFT websocket subscription, event-driven cache eviction, 2 s poll fallback, fail closed after 30 s
 - [x] Epoch receipts: Merkle tree (sorted leaves, sortPairs), SubmitReceipt, leaves stored, proof endpoint
 - [x] Reports: evidence JSON, sha256, Report tx; auto-fire on 3 scope_denied in 60 s
-- [x] Devnet test: revocation refused at the gateway in under 5 s, via websocket (demo e2e: first refusal 0.34 to 0.81 s and all 50 refused within 0.64 to 1.07 s of the broadcast; see README Run records)
+- [x] Devnet test: revocation refused at the gateway in under 5 s, via websocket (demo e2e: first refusal 0.54 to 1.04 s and all 50 refused within 0.85 to 1.34 s of the broadcast; see README Run records)
 - [x] Receipt lease lock and per-epoch usage snapshot, so a retry posts the same root; caches evicted on `principal_detach` / `principal_unbind`
 - [x] Devnet test: receipt on-chain, proof verifies against the on-chain root; report counted only for a verified service, once per day
 

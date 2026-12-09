@@ -240,7 +240,10 @@ export interface WatcherOptions {
   activeWindowMs?: number;
   /** fail closed after this long with neither websocket nor polling (spec: 30 s) */
   failClosedMs?: number;
-  /** at most this many agents re-read per poll, most recently active first (default 500) */
+  /**
+   * at most this many agents re-read per poll, most recently active first (default 500);
+   * active agents past it are evicted instead, so their next request reads the chain
+   */
   maxPollAgents?: number;
   /** concurrent chain reads per poll (default 8) */
   pollConcurrency?: number;
@@ -367,7 +370,11 @@ export class RegistryWatcher {
 
   private async pollOnce(): Promise<boolean> {
     try {
-      const active = this.cache.activeSince(this.o.activeWindowMs, this.o.maxPollAgents);
+      const all = this.cache.activeSince(this.o.activeWindowMs);
+      const active = all.slice(0, this.o.maxPollAgents);
+      // Past the poll budget, nothing would re-check these within the cache TTL:
+      // drop them so their next request reads the chain (fail closed, not stale).
+      for (const pk of all.slice(this.o.maxPollAgents)) this.cache.evictAgent(pk);
       const reader = this.cache.reader;
       const refreshed = active.length ? await this.cache.refreshAgents(active, this.o.pollConcurrency) : 0;
       if (refreshed === 0) {

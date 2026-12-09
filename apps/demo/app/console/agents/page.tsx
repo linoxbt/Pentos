@@ -96,10 +96,28 @@ function useLeaveGuard(active: boolean) {
       e.preventDefault();
       e.returnValue = '';
     };
+    // In-app links (next/link) never fire beforeunload. Catch them in the capture
+    // phase, before React's handler on the root, and ask first.
+    const click = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (!a || a.hasAttribute('download') || (a.target && a.target !== '_self')) return;
+      const to = new URL(a.href, location.href);
+      if (to.origin !== location.origin || (to.pathname === location.pathname && to.search === location.search)) return;
+      if (window.confirm(LEAVE_WARNING)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
     window.addEventListener('beforeunload', h);
-    return () => window.removeEventListener('beforeunload', h);
+    document.addEventListener('click', click, true);
+    return () => {
+      window.removeEventListener('beforeunload', h);
+      document.removeEventListener('click', click, true);
+    };
   }, [active]);
 }
+
+const LEAVE_WARNING = 'The agent keys on this page are not saved anywhere. Leave and lose them?';
 
 /**
  * The keys are generated and shown before anything is broadcast. The human saves them,
