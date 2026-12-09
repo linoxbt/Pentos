@@ -25,3 +25,6 @@ deployments/devnet.json
 
 # Local Netlify folder
 .netlify
+
+# local agent worktrees
+.claude/
