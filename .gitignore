@@ -22,3 +22,9 @@ coverage/
 # local devnet
 .devnet/
 deployments/devnet.json
+
+# Local Netlify folder
+.netlify
+
+# local agent worktrees
+.claude/

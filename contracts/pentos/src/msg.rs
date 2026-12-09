@@ -29,8 +29,12 @@ pub struct NewAgent {
     /// e.g. ["tickets:buy","api:read","pay"]; <= 16 scopes, each <= 32 chars of [a-z0-9:_-]
     pub scopes: Vec<String>,
     pub daily_spend_cap: Uint128,
-    /// unix seconds
+    /// unix seconds, at most 365 days ahead
     pub expiry: u64,
+    /// Proof of key possession: the agent key's 64-byte compact low-S signature
+    /// (hex, 128 chars) over
+    /// `pentos/reg/v1|chain_id|contract|owner|agent_pubkey_hex`.
+    pub sig: String,
 }
 
 #[cw_serde]
@@ -105,12 +109,22 @@ pub enum ExecuteMsg {
     /// Stretch: bonds are stored and returned, never slashed.
     PostBond {},
     WithdrawBond { amount: Uint128 },
+    /// Admin only. `epoch_secs` is fixed at instantiate (receipts are indexed by it).
     UpdateConfig {
         attestor_pubkey: Option<Binary>,
-        epoch_secs: Option<u64>,
+        /// 1..=604800
         bind_ttl_max_secs: Option<u64>,
+        /// 1..=1000
         max_agents_per_principal: Option<u32>,
     },
+    /// Admin only: step 1 of an admin transfer. Replaces any pending proposal.
+    ProposeAdmin { new_admin: String },
+    /// Step 2: the proposed address accepts and becomes admin.
+    AcceptAdmin {},
+    /// Admin only, for recovery after an attestor-key compromise: frees the DID
+    /// and detaches its current principal (agents invalid, vault and bond stay
+    /// withdrawable by that address).
+    Unbind { did_hash: String },
 }
 
 #[cw_serde]
@@ -136,6 +150,15 @@ pub enum QueryMsg {
     },
     #[returns(SpendResponse)]
     Spend { owner: String, day: Option<u64> },
+    /// One agent's spend for a UTC day (default today) against its own cap.
+    #[returns(AgentSpendResponse)]
+    AgentSpend {
+        agent_pubkey: String,
+        day: Option<u64>,
+    },
+    /// Admin proposed by ProposeAdmin and not yet accepted.
+    #[returns(Option<String>)]
+    PendingAdmin {},
     #[returns(Uint128)]
     Vault { owner: String },
     #[returns(Option<Service>)]
@@ -181,6 +204,15 @@ pub struct AgentView {
 pub struct SpendResponse {
     pub human_spent: Uint128,
     pub human_cap: Uint128,
+    pub day: u64,
+}
+
+#[cw_serde]
+pub struct AgentSpendResponse {
+    pub agent_pubkey: String,
+    pub owner: String,
+    pub spent: Uint128,
+    pub cap: Uint128,
     pub day: u64,
 }
 

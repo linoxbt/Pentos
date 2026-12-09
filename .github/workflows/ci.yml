@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typescript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: redis-server (the gateway's atomic tests start their own)
+        run: sudo apt-get update && sudo apt-get install -y redis-server
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -s lint
+      - run: pnpm -s typecheck
+      - run: pnpm -s test:ts
+      - run: pnpm --filter @pentos/demo build
+
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned toolchain (rust-toolchain.toml)
+        # rustup >= 1.28 no longer installs on `rustup show`; install from rust-toolchain.toml explicitly
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - name: Build the wasm
+        run: RUSTFLAGS='-C link-arg=-s' cargo build --release --lib --target wasm32-unknown-unknown
+      - name: cosmwasm-check
+        run: |
+          cargo install cosmwasm-check --version 1.5.11 --locked
+          cosmwasm-check target/wasm32-unknown-unknown/release/pentos.wasm --available-capabilities iterator,staking,stargate,cosmwasm_1_1,cosmwasm_1_2,cosmwasm_1_3,cosmwasm_1_4

@@ -173,4 +173,40 @@ describe.skipIf(!hasRedis)('atomic quota on real Redis', () => {
     expect(await buy()).toBe(201);
   });
 
+  it('usage is accounted inside the quota script, refund undoes quota and usage, claim/release is a token lock', async () => {
+    const { MemoryStore } = await import('../src/index');
+    for (const s of [new MemoryStore(), store] as PentosStore[]) {
+      const tag = Math.random().toString(36).slice(2);
+      const args = {
+        humanKey: `t:${tag}:h`,
+        agentKey: `t:${tag}:a`,
+        cost: 2,
+        humanLimit: 3,
+        agentLimit: 0,
+        ttlSecs: 60,
+        usageKey: `t:${tag}:u`,
+        usageField: DID_A,
+        usageTtlSecs: 120,
+      };
+      expect((await s.consume(args)).ok).toBe(true);
+      expect(await s.hgetall(args.usageKey)).toEqual({ [DID_A]: '2' });
+      // refused: nothing accounted
+      expect((await s.consume(args)).ok).toBe(false);
+      expect(await s.hgetall(args.usageKey)).toEqual({ [DID_A]: '2' });
+      await s.refund!(args);
+      expect(await s.peek(args.humanKey, args.agentKey)).toEqual({ human: 0, agent: 0 });
+      expect(await s.hgetall(args.usageKey)).toEqual({});
+      // never below zero
+      await s.refund!(args);
+      expect(await s.peek(args.humanKey, args.agentKey)).toEqual({ human: 0, agent: 0 });
+      // lease lock
+      expect(await s.claim!(`t:${tag}:lock`, 'one', 60)).toBe(true);
+      expect(await s.claim!(`t:${tag}:lock`, 'two', 60)).toBe(false);
+      await s.release!(`t:${tag}:lock`, 'two'); // not the holder: no effect
+      expect(await s.claim!(`t:${tag}:lock`, 'two', 60)).toBe(false);
+      await s.release!(`t:${tag}:lock`, 'one');
+      expect(await s.claim!(`t:${tag}:lock`, 'two', 60)).toBe(true);
+    }
+    expect(await raw.ttl(`t:none`)).toBe(-2);
+  });
 });

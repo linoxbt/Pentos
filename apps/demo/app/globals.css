@@ -1,21 +1,57 @@
 @import 'tailwindcss';
 
+/*
+ * Pentos design tokens: a light, instrument-panel look (white surfaces, hairline borders,
+ * Geist type, one violet accent). Status colours stay semantic: emerald = allowed,
+ * rose = refused, amber = warning.
+ */
+@theme {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: #f7f7f9;
+  --color-surface: #ffffff;
+  --color-line: #e8e8ee;
+  --color-line-strong: #d5d5df;
+  --color-ink: #0e1116;
+  --color-ink-2: #2f3441;
+  --color-muted: #5d6272;
+  /* small text must reach 4.5:1 (WCAG AA): faint is 4.7:1 on canvas, 5.1:1 on white */
+  --color-faint: #6a6f7f;
+  /* brand on brand-soft is 4.9:1, white on brand 5.6:1 */
+  --color-brand: #6447f5;
+  --color-brand-600: #5233e0;
+  --color-brand-soft: #f1eeff;
+  --color-night: #17191c;
+  --color-night-2: #22252a;
+}
+
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 html,
 body {
-  background: #0a0a0a;
-  color: #f5f5f5;
+  background: var(--color-canvas);
+  color: var(--color-ink);
   -webkit-tap-highlight-color: transparent;
 }
 
 body {
-  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  font-feature-settings: 'ss01', 'cv11';
+  font-family: var(--font-sans);
+  font-feature-settings: 'ss01';
 }
 
-.font-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+/* faint graph-paper backdrop used behind heroes and step sections */
+.bg-grid {
+  background-image:
+    linear-gradient(to right, rgb(14 17 22 / 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(14 17 22 / 0.045) 1px, transparent 1px);
+  background-size: 52px 52px;
+}
+.bg-grid-night {
+  background-image:
+    linear-gradient(to right, rgb(255 255 255 / 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(255 255 255 / 0.05) 1px, transparent 1px);
+  background-size: 52px 52px;
 }

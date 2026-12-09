@@ -6,7 +6,7 @@
  * Sends RegisterService from OPERATOR_MNEMONIC with the RFC 8785 policy hash, or
  * UpdatePolicy when the service already exists with a different hash. The gateway
  * pubkey is the operator account's secp256k1 key unless GATEWAY_PUBKEY is set.
- * --verify marks the service verified from the admin (DEPLOYER_MNEMONIC), so its
+ * --verify marks the service verified from the admin (ADMIN_MNEMONIC, else DEPLOYER_MNEMONIC), so its
  * abuse reports count toward reputation.
  */
 import { config as loadEnv } from 'dotenv';
@@ -73,7 +73,7 @@ export async function registerService(o: RegisterServiceOpts): Promise<RegisterS
       res = { serviceId, policyHash: hash, action: 'unchanged' };
     }
     if (o.verify && !existing?.verified) {
-      if (!o.adminMnemonic) throw new Error('--verify needs the admin mnemonic (DEPLOYER_MNEMONIC)');
+      if (!o.adminMnemonic) throw new Error('--verify needs the contract admin mnemonic (ADMIN_MNEMONIC or DEPLOYER_MNEMONIC)');
       const admin = await signer(o.adminMnemonic, o);
       try {
         const r = await admin.client.execute(admin.address, o.contract, { verify_service: { service_id: serviceId, verified: true } }, 1.5);
@@ -107,7 +107,7 @@ async function main() {
     prefix: process.env.PENTOS_PREFIX ?? 'me',
     gasPrice: process.env.PENTOS_GAS_PRICE ?? '0.02umec',
     operatorMnemonic: need('OPERATOR_MNEMONIC'),
-    adminMnemonic: process.env.DEPLOYER_MNEMONIC,
+    adminMnemonic: process.env.ADMIN_MNEMONIC || process.env.DEPLOYER_MNEMONIC,
     policy,
     url: arg('--url') ?? process.env.DEMO_PUBLIC_URL ?? 'http://127.0.0.1:3000',
     gatewayPubkey: process.env.GATEWAY_PUBKEY,

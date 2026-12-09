@@ -23,7 +23,19 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** PENTOS_ENV_FILE=.env.devnet selects the local devnet; default is .env (ME Hub testnet). */
 const ENV_FILE = resolve(ROOT, process.env.PENTOS_ENV_FILE ?? '.env');
 loadEnv({ path: ENV_FILE });
-const NETWORK = (process.env.PENTOS_CHAIN_ID ?? 'mechain_400-1') === 'mechain_400-1' ? 'testnet' : 'devnet';
+/**
+ * deployments/<network>.json: the ME Hub testnet is "testnet", the local devnet is
+ * "devnet", and any other chain gets its own file named after its chain id, so a
+ * second network (another ME chain id, a mainnet) never overwrites the devnet record.
+ */
+function networkName(chainId: string): string {
+  if (chainId === 'mechain_400-1') return 'testnet';
+  if (/^pentos-devnet(-\d+)?$/.test(chainId)) return 'devnet';
+  const slug = chainId.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  if (!slug) throw new Error(`cannot name a deployment file after chain id "${chainId}"`);
+  return slug;
+}
+const NETWORK = networkName(process.env.PENTOS_CHAIN_ID ?? 'mechain_400-1');
 const DEPLOYMENTS = resolve(ROOT, `deployments/${NETWORK}.json`);
 /** Optimizer output first; raw Rust 1.78 build as the fallback (also passes cosmwasm-check). */
 const WASM_CANDIDATES = (name: string) => [
@@ -131,11 +143,14 @@ async function main(): Promise<void> {
   }
 
   const admin = process.env.ADMIN_ADDRESS || sender;
+  // fixed for the life of the contract: receipts are indexed by it
+  const epochSecs = Number(process.env.PENTOS_EPOCH_SECS || 600);
+  if (!Number.isInteger(epochSecs) || epochSecs < 10) throw new Error('PENTOS_EPOCH_SECS must be an integer >= 10');
   const msg: InstantiateMsg = {
     admin,
     attestor_pubkey: attestorPubkeyBase64(),
     denom: cfg.denom,
-    epoch_secs: 600,
+    epoch_secs: epochSecs,
     bind_ttl_max_secs: 604_800,
     max_agents_per_principal: 100,
   };
@@ -154,8 +169,8 @@ async function main(): Promise<void> {
       txs: { ...(prev.txs ?? {}), store: upload.transactionHash, instantiate: inst.transactionHash },
     },
   });
-  upsertEnv({ PENTOS_CONTRACT: inst.contractAddress, PENTOS_CODE_ID: String(upload.codeId) });
-  console.log(`wrote ${DEPLOYMENTS} and PENTOS_CONTRACT / PENTOS_CODE_ID to ${ENV_FILE}`);
+  upsertEnv({ PENTOS_CONTRACT: inst.contractAddress, PENTOS_CODE_ID: String(upload.codeId), PENTOS_EPOCH_SECS: String(epochSecs) });
+  console.log(`wrote ${DEPLOYMENTS} and PENTOS_CONTRACT / PENTOS_CODE_ID / PENTOS_EPOCH_SECS to ${ENV_FILE}`);
 }
 
 main().catch((err) => {

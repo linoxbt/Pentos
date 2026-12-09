@@ -1,16 +1,22 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
+import { GeistSans } from 'geist/font/sans';
+import { GeistMono } from 'geist/font/mono';
+import { SiteNav } from '@/components/site-nav';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'TicketDrop · Pentos demo',
-  description: 'HARBOR Demo Night: 20 tickets, 50 agents, 1 human.',
+  title: 'Pentos',
+  description: '50 agents. 1 human. 1 shared quota.',
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
-      <body className="antialiased">{children}</body>
+    <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`}>
+      <body className="antialiased">
+        <SiteNav />
+        {children}
+      </body>
     </html>
   );
 }

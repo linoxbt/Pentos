@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   bindPayload,
   bodyHashHex,
+  canonicalPathAndQuery,
   didHash,
   fromBaseUnits,
   generateKey,
@@ -86,6 +87,31 @@ describe('payload rules', () => {
     expect(() => payPayload({ chainId: 'c', contract: 'k', agentPubkey: '02', to: 't', amount: '0.01', nonce: 1, expiry: 2 })).toThrow(
       RangeError,
     );
+  });
+
+  it('rejects non-canonical amounts the contract would rebuild differently (Uint128::to_string)', () => {
+    const pay = (amount: string | bigint) =>
+      payPayload({ chainId: 'c', contract: 'k', agentPubkey: '02', to: 't', amount, nonce: 1, expiry: 2 });
+    for (const bad of ['010000', '00', '+5', '-1', '', ' 5', '5 ', '1e3']) expect(() => pay(bad), bad).toThrow(/canonical/);
+    expect(pay('0')).toBe('pentos/pay/v1|c|k|02|t|0|1|2');
+    expect(pay('10000')).toBe('pentos/pay/v1|c|k|02|t|10000|1|2');
+    expect(pay(10000n)).toBe('pentos/pay/v1|c|k|02|t|10000|1|2');
+  });
+
+  it('canonical path: a bare trailing "?" is dropped so URL.search ("") and raw targets ("/a?") agree', () => {
+    const req = (pathAndQuery: string) =>
+      requestPayload({ serviceId: 's', method: 'GET', pathAndQuery, bodySha256Hex: 'x', ts: 1, nonceHex: 'n' });
+    expect(req('/a?')).toBe(req('/a'));
+    expect(req('/a?')).toBe('pentos/req/v1|s|GET|/a|x|1|n');
+    expect(canonicalPathAndQuery('/?')).toBe('/');
+    // anything else is kept byte for byte
+    expect(canonicalPathAndQuery('/a?x=1')).toBe('/a?x=1');
+    expect(canonicalPathAndQuery('/a?x=')).toBe('/a?x=');
+    expect(canonicalPathAndQuery('/a??')).toBe('/a??');
+    expect(canonicalPathAndQuery('/a%3F')).toBe('/a%3F');
+    // the SDK side: WHATWG URL reports an empty search as ''
+    const u = new URL('http://svc.test/a?');
+    expect(req(u.pathname + u.search)).toBe(req('/a?'));
   });
 
   it('signatures are 64-byte compact, low-S, and bind to the payload', () => {

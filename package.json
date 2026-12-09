@@ -9,9 +9,11 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "pnpm -r --if-present test && pnpm test:contract",
+    "test": "pnpm test:ts && pnpm test:contract",
+    "test:ts": "pnpm -r --if-present test",
     "test:contract": "cargo test",
-    "typecheck": "pnpm -r --if-present typecheck",
+    "typecheck": "tsc -p tsconfig.json --noEmit && pnpm -r --if-present typecheck",
+    "lint": "eslint .",
     "build:contract": "docker run --rm -v \"$(pwd)\":/code --mount type=volume,source=\"$(basename \"$(pwd)\")_cache\",target=/target --mount type=volume,source=registry_cache,target=/usr/local/cargo/registry cosmwasm/optimizer:0.17.0",
     "check:contract": "cosmwasm-check artifacts/pentos.wasm artifacts/hello.wasm --available-capabilities iterator,staking,stargate,cosmwasm_1_1,cosmwasm_1_2,cosmwasm_1_3,cosmwasm_1_4",
     "schema": "cargo run -p pentos --bin schema --features schema",
@@ -32,12 +34,17 @@
     "@cosmjs/cosmwasm-stargate": "^0.38.1",
     "@cosmjs/proto-signing": "^0.38.1",
     "@cosmjs/stargate": "^0.38.1",
+    "@eslint/js": "^9.39.5",
     "@pentos/gateway": "workspace:*",
     "@pentos/shared": "workspace:*",
     "@types/node": "^22.10.0",
     "dotenv": "^16.4.7",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "globals": "^16.5.0",
     "tsx": "^4.19.0",
-    "typescript": "^5.7.0"
+    "typescript": "^5.7.0",
+    "typescript-eslint": "^8.75.0"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

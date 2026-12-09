@@ -1,4 +1,4 @@
-import type { RegistryCache } from './registry';
+import { withTimeout, type RegistryCache } from './registry';
 
 export interface ChainEvent {
   type: string;
@@ -17,22 +17,34 @@ export interface EventSource {
   stop(): void;
 }
 
+export interface EventHooks {
+  /** wasm-policy_update for any service: the guard re-checks its own policy hash */
+  onPolicyUpdate?(serviceId: string, policyHash: string | undefined): void;
+}
+
 const attr = (e: ChainEvent, k: string) => e.attributes.find((a) => a.key === k)?.value;
 
 /**
  * Turn wasm events into cache evictions (spec 11.5). Only events emitted by
  * `contract` count (a tx can touch several contracts).
  */
-export function applyEvents(cache: RegistryCache, contract: string, events: readonly ChainEvent[]): number {
+export function applyEvents(cache: RegistryCache, contract: string, events: readonly ChainEvent[], hooks: EventHooks = {}): number {
   let n = 0;
   for (const e of events) {
     if (!e.type.startsWith('wasm-') || attr(e, '_contract_address') !== contract) continue;
     switch (e.type) {
+      // detach: the DID moved to a new owner; unbind: the admin removed it. Either way
+      // the old owner's agents are invalid.
       case 'wasm-revoke_all':
       case 'wasm-principal_bind':
-      case 'wasm-principal_refresh': {
+      case 'wasm-principal_refresh':
+      case 'wasm-principal_detach':
+      case 'wasm-principal_unbind': {
         const owner = attr(e, 'owner');
-        if (owner) cache.evictOwner(owner), n++;
+        if (owner) {
+          cache.evictOwner(owner);
+          n++;
+        }
         break;
       }
       case 'wasm-agent_revoke':
@@ -40,12 +52,27 @@ export function applyEvents(cache: RegistryCache, contract: string, events: read
       case 'wasm-agent_register': {
         // register: drop a cached "unknown agent" so a new key works at once
         const agent = attr(e, 'agent');
-        if (agent) cache.evictAgent(agent), n++;
+        if (agent) {
+          cache.evictAgent(agent);
+          if (e.type === 'wasm-agent_register') cache.markKnown(agent);
+          n++;
+        }
         break;
       }
       case 'wasm-report': {
         const owner = attr(e, 'owner');
-        if (owner) cache.evictOwner(owner), n++; // reputation may have changed
+        if (owner) {
+          cache.evictOwner(owner);
+          n++;
+        } // reputation may have changed
+        break;
+      }
+      case 'wasm-policy_update': {
+        const sid = attr(e, 'service_id');
+        if (sid) {
+          hooks.onPolicyUpdate?.(sid, attr(e, 'policy_hash'));
+          n++;
+        }
         break;
       }
     }
@@ -55,12 +82,18 @@ export function applyEvents(cache: RegistryCache, contract: string, events: read
 
 export interface CometEventSourceOptions {
   reconnectMs?: number;
-  /** liveness check over the websocket; a silent drop is noticed within pingMs + pingTimeoutMs */
+  /**
+   * Liveness check over the websocket; a silent drop is noticed within
+   * pingMs + pingTimeoutMs (default 2 s + 2 s), and the watcher then polls at
+   * once, which keeps revocation under the 5 s of spec FR-12.
+   */
   pingMs?: number;
   pingTimeoutMs?: number;
   /** told about failed connects (first failure, then every 30th) */
   log?: { warn(o: object, m?: string): void };
 }
+
+type CometLike = { disconnect(): void; status(): Promise<unknown> };
 
 /**
  * CometBFT websocket subscription:
@@ -68,7 +101,7 @@ export interface CometEventSourceOptions {
  * Reconnects every `reconnectMs` while down.
  */
 export class CometEventSource implements EventSource {
-  private client?: { disconnect(): void; status(): Promise<unknown> };
+  private client?: CometLike;
   private h?: EventHandlers;
   private up = false;
   private stopped = false;
@@ -76,13 +109,15 @@ export class CometEventSource implements EventSource {
   private retry?: ReturnType<typeof setTimeout>;
   private readonly o: Required<Omit<CometEventSourceOptions, 'log'>> & Pick<CometEventSourceOptions, 'log'>;
   private failures = 0;
+  /** bumped by stop() and every connect(), so a connect that loses the race cleans up after itself */
+  private session = 0;
 
   constructor(
     private readonly wsUrl: string,
     private readonly contract: string,
     opts: CometEventSourceOptions = {},
   ) {
-    this.o = { reconnectMs: 2000, pingMs: 5000, pingTimeoutMs: 3000, ...opts };
+    this.o = { reconnectMs: 2000, pingMs: 2000, pingTimeoutMs: 2000, ...opts };
   }
 
   get query() {
@@ -122,48 +157,69 @@ export class CometEventSource implements EventSource {
     }
   }
 
-  private async withTimeout<T>(p: Promise<T>): Promise<T> {
-    let t: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        p,
-        new Promise<T>((_, rej) => (t = setTimeout(() => rej(new Error('ping timeout')), this.o.pingTimeoutMs))),
-      ]);
-    } finally {
-      clearTimeout(t);
-    }
+  private withTimeout<T>(p: Promise<T>): Promise<T> {
+    return withTimeout(p, this.o.pingTimeoutMs, 'ping');
+  }
+
+  /** Overridable for tests: build the websocket client and subscription. */
+  protected async open(onError: (reason: string) => void, onEvents: (evs: readonly ChainEvent[]) => void): Promise<CometLike> {
+    const { Tendermint37Client, WebsocketClient } = await import('@cosmjs/tendermint-rpc');
+    const ws = new WebsocketClient(this.baseUrl, (err: unknown) => onError(`ws error: ${(err as Error)?.message ?? err}`));
+    const client = Tendermint37Client.create(ws);
+    const stream = client.subscribeTx(this.query);
+    stream.addListener({
+      next: (ev) => {
+        if (ev.result.code === 0) onEvents(ev.result.events as readonly ChainEvent[]);
+      },
+      error: (err: unknown) => onError(`subscription error: ${(err as Error)?.message ?? err}`),
+      complete: () => onError('subscription closed'),
+    });
+    return client;
   }
 
   private async connect() {
     if (this.stopped) return;
+    const session = ++this.session;
+    const lost = () => this.stopped || session !== this.session;
+    let client: CometLike | undefined;
     try {
-      const { Tendermint37Client, WebsocketClient } = await import('@cosmjs/tendermint-rpc');
-      const ws = new WebsocketClient(this.baseUrl, (err: unknown) => this.down(`ws error: ${(err as Error)?.message ?? err}`));
-      const client = Tendermint37Client.create(ws);
-      this.client = client;
-      const stream = client.subscribeTx(this.query);
-      stream.addListener({
-        next: (ev) => {
-          if (ev.result.code === 0) this.h?.onEvents(ev.result.events as readonly ChainEvent[]);
+      client = await this.open(
+        (reason) => {
+          if (!lost()) this.down(reason);
         },
-        error: (err: unknown) => this.down(`subscription error: ${(err as Error)?.message ?? err}`),
-        complete: () => this.down('subscription closed'),
-      });
+        (evs) => {
+          if (!lost()) this.h?.onEvents(evs);
+        },
+      );
+      if (lost()) throw new Error('stopped');
+      this.client = client;
       await this.withTimeout(client.status());
-      if (this.stopped || this.client !== client) return;
+      if (lost() || this.client !== client) throw new Error('stopped');
       this.up = true;
       this.failures = 0;
       this.h?.onUp();
       this.ping = setInterval(() => {
-        this.withTimeout(client.status()).catch((e: Error) => this.down(e.message));
+        this.withTimeout(client!.status()).catch((e: Error) => {
+          if (!lost()) this.down(e.message);
+        });
       }, this.o.pingMs);
     } catch (e) {
+      if (lost()) {
+        // stop() (or a newer connect) won the race: never leak this socket
+        try {
+          client?.disconnect();
+        } catch {
+          /* ignore */
+        }
+        return;
+      }
       this.down(`connect failed: ${(e as Error).message}`);
     }
   }
 
   stop(): void {
     this.stopped = true;
+    this.session++;
     this.up = false;
     clearTimeout(this.retry);
     this.retry = undefined;
@@ -174,7 +230,6 @@ export class CometEventSource implements EventSource {
       /* ignore */
     }
     this.client = undefined;
-    this.up = false;
   }
 }
 
@@ -186,6 +241,19 @@ export interface WatcherOptions {
   activeWindowMs?: number;
   /** fail closed after this long with neither websocket nor polling (spec: 30 s) */
   failClosedMs?: number;
+  /**
+   * at most this many agents re-read per poll, most recently active first (default 500);
+   * active agents past it are evicted instead, so their next request reads the chain
+   */
+  maxPollAgents?: number;
+  /** concurrent chain reads per poll (default 8) */
+  pollConcurrency?: number;
+  /** budget for the reachability probe when nothing needs refreshing (default 5 s) */
+  probeTimeoutMs?: number;
+  /** wasm-policy_update events */
+  onPolicyUpdate?: EventHooks['onPolicyUpdate'];
+  /** extra check run by every poll (the guard re-checks its policy hash); a throw fails the poll */
+  onPoll?: () => Promise<void>;
   now?: () => number;
   log?: { info(o: object, m?: string): void; warn(o: object, m?: string): void };
 }
@@ -199,8 +267,10 @@ export class RegistryWatcher {
   private wsUp = false;
   private lastHealthy: number;
   private poller?: ReturnType<typeof setInterval>;
-  private polling = false;
-  private readonly o: Required<Omit<WatcherOptions, 'log'>> & Pick<WatcherOptions, 'log'>;
+  private running?: Promise<boolean>;
+  private rerun?: Promise<boolean>;
+  private lastError?: string;
+  private readonly o: Required<Omit<WatcherOptions, 'log' | 'onPolicyUpdate' | 'onPoll'>> & Pick<WatcherOptions, 'log' | 'onPolicyUpdate' | 'onPoll'>;
   evictions = 0;
 
   constructor(
@@ -208,7 +278,16 @@ export class RegistryWatcher {
     private readonly source: EventSource,
     opts: WatcherOptions,
   ) {
-    this.o = { pollMs: 2000, activeWindowMs: 60_000, failClosedMs: 30_000, now: Date.now, ...opts };
+    this.o = {
+      pollMs: 2000,
+      activeWindowMs: 60_000,
+      failClosedMs: 30_000,
+      maxPollAgents: 500,
+      pollConcurrency: 8,
+      probeTimeoutMs: 5000,
+      now: Date.now,
+      ...opts,
+    };
     this.lastHealthy = this.o.now();
   }
 
@@ -217,13 +296,13 @@ export class RegistryWatcher {
     this.startPolling(); // until the websocket is confirmed up
     this.source.start({
       onEvents: (evs) => {
-        this.evictions += applyEvents(this.cache, this.o.contract, evs);
+        this.evictions += applyEvents(this.cache, this.o.contract, evs, { onPolicyUpdate: this.o.onPolicyUpdate });
       },
       onUp: () => {
         this.wsUp = true;
         this.lastHealthy = this.o.now();
         this.stopPolling();
-        void this.poll(); // catch anything missed while down
+        void this.poll(); // catch anything missed while down (queued if a poll is running)
         this.o.log?.info({}, 'pentos registry: websocket subscribed');
       },
       onDown: (reason) => {
@@ -231,6 +310,7 @@ export class RegistryWatcher {
         this.lastHealthy = this.o.now();
         this.o.log?.warn({ reason }, 'pentos registry: websocket down, polling every 2 s');
         this.startPolling();
+        void this.poll(); // at once, not one interval later
       },
     });
   }
@@ -248,6 +328,17 @@ export class RegistryWatcher {
     return this.wsUp || this.o.now() - this.lastHealthy < this.o.failClosedMs;
   }
 
+  status() {
+    return {
+      websocket: this.wsUp,
+      healthy: this.healthy(),
+      polling: !!this.poller,
+      lastHealthyAgoMs: this.o.now() - this.lastHealthy,
+      lastError: this.lastError,
+      evictions: this.evictions,
+    };
+  }
+
   private startPolling() {
     if (this.poller) return;
     this.poller = setInterval(() => void this.poll(), this.o.pollMs);
@@ -258,27 +349,48 @@ export class RegistryWatcher {
     this.poller = undefined;
   }
 
-  /** Re-read every recently active agent. Exposed for tests. */
-  async poll(): Promise<boolean> {
-    if (this.polling) return false;
-    this.polling = true;
+  /**
+   * Re-read recently active agents. If a poll is already running, one more is
+   * queued to run right after it (so a reconnect catch-up is never skipped).
+   * Every chain read has a timeout, so a stalled node cannot wedge polling.
+   */
+  poll(): Promise<boolean> {
+    if (this.running) {
+      this.rerun ??= this.running.then(() => {
+        this.rerun = undefined;
+        return this.poll();
+      });
+      return this.rerun;
+    }
+    const run = this.pollOnce().finally(() => {
+      if (this.running === run) this.running = undefined;
+    });
+    this.running = run;
+    return run;
+  }
+
+  private async pollOnce(): Promise<boolean> {
     try {
-      const active = this.cache.activeSince(this.o.activeWindowMs);
+      const all = this.cache.activeSince(this.o.activeWindowMs);
+      const active = all.slice(0, this.o.maxPollAgents);
+      // Past the poll budget, nothing would re-check these within the cache TTL:
+      // drop them so their next request reads the chain (fail closed, not stale).
+      for (const pk of all.slice(this.o.maxPollAgents)) this.cache.evictAgent(pk);
       const reader = this.cache.reader;
-      if (active.length === 0) {
-        // nothing to refresh; still prove the chain is reachable
-        if (reader.config) await reader.config();
-        else await reader.agent('02' + '00'.repeat(32));
+      const refreshed = active.length ? await this.cache.refreshAgents(active, this.o.pollConcurrency) : 0;
+      if (refreshed === 0) {
+        // nothing (still cached) to refresh; still prove the chain is reachable
+        const probe = reader.config ? reader.config() : reader.agent('02' + '00'.repeat(32));
+        await withTimeout(probe as Promise<unknown>, this.o.probeTimeoutMs, 'registry probe');
       }
-      const views = await Promise.all(active.map((pk) => reader.agent(pk)));
-      active.forEach((pk, i) => this.cache.put(pk, views[i]!));
+      await this.o.onPoll?.();
       this.cache.clearReputations();
       this.lastHealthy = this.o.now();
+      this.lastError = undefined;
       return true;
-    } catch {
+    } catch (e) {
+      this.lastError = (e as Error)?.message ?? String(e);
       return false;
-    } finally {
-      this.polling = false;
     }
   }
 }

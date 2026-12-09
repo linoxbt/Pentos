@@ -7,7 +7,8 @@ use k256::ecdsa::SigningKey;
 use serde_json::Value;
 
 use pentos::sig::{
-    bind_payload, did_hash, leaf_hash, pay_payload, request_payload, sha256, sha256_hex, verify,
+    bind_payload, did_hash, is_low_s, leaf_hash, pay_payload, register_payload, request_payload,
+    sha256, sha256_hex, verify,
 };
 
 const GOLDEN: &str = include_str!("../../../packages/shared/test/golden.json");
@@ -76,5 +77,55 @@ fn golden_vectors_match_typescript() {
         assert!(api
             .secp256k1_verify(&sha256(payload.as_bytes()), &hex::decode(s(v, "sig")).unwrap(), &pubkey)
             .unwrap());
+    }
+}
+
+#[test]
+fn golden_register_vector_matches_typescript() {
+    let g: Value = serde_json::from_str(GOLDEN).unwrap();
+    let api = MockApi::default();
+    let vectors = g["register"].as_array().expect("register vectors");
+    assert_eq!(vectors.len(), 1);
+    for v in vectors {
+        assert_eq!(s(v, "kind"), "reg");
+        let f = &v["fields"];
+        let payload = register_payload(s(f, "chain_id"), s(f, "contract"), s(f, "owner"), s(f, "agent_pubkey"));
+        assert_eq!(payload, s(v, "payload"));
+        assert_eq!(sha256_hex(payload.as_bytes()), s(v, "sha256"));
+
+        let sk_bytes: [u8; 32] = hex::decode(s(v, "private_key")).unwrap().try_into().unwrap();
+        let sk = SigningKey::from_bytes(&sk_bytes.into()).unwrap();
+        let pubkey = sk.verifying_key().to_encoded_point(true).as_bytes().to_vec();
+        assert_eq!(hex::encode(&pubkey), s(v, "pubkey"));
+        assert_eq!(s(f, "agent_pubkey"), s(v, "pubkey"), "the agent signs its own registration");
+        let (sig, _) = sk.sign_prehash_recoverable(&sha256(payload.as_bytes())).unwrap();
+        let sig = sig.normalize_s().unwrap_or(sig);
+        assert_eq!(hex::encode(sig.to_bytes()), s(v, "sig"));
+        verify(&api, &payload, s(v, "sig"), &pubkey).unwrap();
+    }
+}
+
+#[test]
+fn golden_signatures_are_low_s_and_their_high_s_twins_are_rejected() {
+    let g: Value = serde_json::from_str(GOLDEN).unwrap();
+    let api = MockApi::default();
+    let all = g["signed"].as_array().unwrap().iter().chain(g["register"].as_array().unwrap().iter());
+    for v in all {
+        let sig = hex::decode(s(v, "sig")).unwrap();
+        assert!(is_low_s(&sig), "{} sig is high-S", s(v, "kind"));
+        let low = k256::ecdsa::Signature::from_slice(&sig).unwrap();
+        let (r, s_scalar) = low.split_scalars();
+        let high = k256::ecdsa::Signature::from_scalars(r.to_bytes(), (-*s_scalar).to_bytes()).unwrap();
+        assert!(!is_low_s(&high.to_bytes()));
+        let pubkey = hex::decode(s(v, "pubkey")).unwrap();
+        // the host verifier alone accepts it (cosmwasm-crypto normalises S) ...
+        assert!(api
+            .secp256k1_verify(&sha256(s(v, "payload").as_bytes()), &high.to_bytes(), &pubkey)
+            .unwrap());
+        // ... the contract does not
+        assert_eq!(
+            verify(&api, s(v, "payload"), &hex::encode(high.to_bytes()), &pubkey).unwrap_err(),
+            pentos::ContractError::InvalidSignature
+        );
     }
 }

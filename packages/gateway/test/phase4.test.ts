@@ -108,8 +108,23 @@ describe('event-driven eviction (spec 11.5)', () => {
         ev('wasm-principal_bind', { owner: 'me1ownera' }),
         ev('wasm-principal_refresh', { owner: 'me1ownera' }),
         ev('wasm-report', { owner: 'me1ownera' }),
+        ev('wasm-principal_detach', { owner: 'me1ownera' }),
+        ev('wasm-principal_unbind', { owner: 'me1ownera' }),
       ]),
-    ).toBe(7);
+    ).toBe(9);
+  });
+
+  it('a detached or unbound principal loses its cached agents at once', async () => {
+    for (const kind of ['wasm-principal_detach', 'wasm-principal_unbind']) {
+      const chain = new FakeChain();
+      const cache = new RegistryCache(chain);
+      const pk = '02' + '44'.repeat(32);
+      cache.put(pk, view(pk, { label: 'cached' }));
+      chain.agents.set(pk, view(pk, { label: 'on-chain' }));
+      expect((await cache.agent(pk))?.label).toBe('cached');
+      applyEvents(cache, CONTRACT, [ev(kind, { owner: view(pk).owner })]);
+      expect((await cache.agent(pk))?.label).toBe('on-chain');
+    }
   });
 
   it('a RevokeAll event refuses the next request at once, without waiting for the 30 s TTL', async () => {
@@ -160,8 +175,8 @@ describe('polling fallback and fail closed', () => {
     s.source.h!.onUp();
     const a = s.mk();
     expect(await code(a.fetch(`${BASE}/events`))).toBe('ok');
+    s.chain.down = true; // chain unreachable, then the websocket drops (which polls at once)
     s.source.h!.onDown('test');
-    s.chain.down = true;
     s.advance(29_000);
     expect(await s.guard.watcher!.poll()).toBe(false);
     expect(await code(a.fetch(`${BASE}/events`))).toBe('ok'); // within 30 s, cache still trusted
@@ -223,6 +238,51 @@ describe('Merkle receipts (spec 11.6)', () => {
     expect((await s.fetchImpl(`${BASE}/pentos/v1/proof/${epoch - 1}/${DID_B}`)).status).toBe(404);
     writer.exists = true;
     expect(await s.guard.postReceipt(epoch)).toMatchObject({ root: r.root });
+  });
+
+  it('proofs reuse the built tree per epoch, and a failing store is 503, not 404', async () => {
+    const writer = new FakeWriter();
+    const s = setup({ writer, watch: false });
+    await buy(s.mk());
+    await buy(s.mk({ did_hash: DID_B }));
+    const epoch = s.guard.currentEpoch();
+    const r = (await s.guard.postReceipt(epoch))!;
+    const realGet = s.store.get.bind(s.store);
+    let reads = 0;
+    s.store.get = async (k: string) => {
+      if (k.startsWith('pentos:l:')) reads++;
+      return realGet(k);
+    };
+    for (let i = 0; i < 5; i++) {
+      const res = await s.fetchImpl(`${BASE}/pentos/v1/proof/${epoch}/${DID_B}`);
+      expect(res.status).toBe(200);
+      expect((await res.json()).root).toBe(r.root);
+    }
+    expect(reads).toBe(1);
+    // a second instance on the same store answers from the kept proofs: no tree, no leaves
+    await new Promise((r) => setTimeout(r, 20)); // proofs are written in the background
+    const other = pentosGuard({
+      policy: { ...POLICY, min_reputation: 0 },
+      redis: s.store,
+      registry: new RegistryCache(s.chain, { now: s.now }),
+      now: s.now,
+      contract: CONTRACT,
+      unsafeSkipBootCheck: true,
+      watch: false,
+      logger: false,
+      receipts: { epochSecs: 600, auto: false },
+    });
+    guards.push(other);
+    reads = 0;
+    expect((await other.proof(epoch, DID_B))?.root).toBe(r.root);
+    expect(await other.proof(epoch, 'f'.repeat(64))).toBeNull(); // not in the epoch: 404, still no rebuild
+    expect(reads).toBe(0);
+    s.store.get = async () => {
+      throw new Error('redis down');
+    };
+    const down = await s.fetchImpl(`${BASE}/pentos/v1/proof/${epoch + 5}/${DID_B}`);
+    expect(down.status).toBe(503);
+    expect(await down.json()).toMatchObject({ error: 'store_unavailable' });
   });
 
   it('postClosedEpochs posts each closed epoch once', async () => {

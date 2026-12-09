@@ -103,7 +103,7 @@ describe('TicketDrop', () => {
     expect(await b.quota(BASE).catch((e: { code: string }) => e.code)).toBe('epoch');
     k = (await snapshot()).kill!;
     expect(k.allMs).toBeGreaterThanOrEqual(k.firstMs!);
-    expect(k.refused).toHaveLength(2);
+    expect(k.refused).toBe(2);
     void recordAttempt;
   });
 });

@@ -2,7 +2,7 @@
   "name": "@pentos/demo",
   "version": "0.1.0",
   "private": true,
-  "description": "M3-M6: TicketDrop (Mode A per API key, Mode B Pentos), swarm runner, /live (spec 15)",
+  "description": "Pentos web app: landing page, console (/console), TicketDrop demo (/ticketdrop, /live) and its gateway routes",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -12,7 +12,8 @@
     "swarm": "tsx scripts/swarm.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p scripts/tsconfig.json",
-    "e2e": "tsx scripts/e2e.ts"
+    "e2e": "tsx scripts/e2e.ts",
+    "e2e:console": "tsx scripts/console-smoke.ts"
   },
   "dependencies": {
     "@cosmjs/cosmwasm-stargate": "^0.38.1",
@@ -21,6 +22,7 @@
     "@pentos/agent": "workspace:*",
     "@pentos/gateway": "workspace:*",
     "@pentos/shared": "workspace:*",
+    "geist": "^1.9.2",
     "next": "16.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

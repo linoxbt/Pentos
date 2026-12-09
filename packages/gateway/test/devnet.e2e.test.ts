@@ -8,7 +8,6 @@
  *   pnpm devnet start && pnpm --filter @pentos/gateway e2e
  */
 import { resolve } from 'node:path';
-import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { config as loadEnv } from 'dotenv';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -17,10 +16,10 @@ import { SigningCosmWasmClient } from '@cosmjs/cosmwasm-stargate';
 import { DirectSecp256k1HdWallet } from '@cosmjs/proto-signing';
 import { GasPrice } from '@cosmjs/stargate';
 import { PentosAgent, PentosError } from '@pentos/agent';
-import { bindPayload, didHash, generateKey, signPayload, type Policy } from '@pentos/shared';
-import { createPentosGuard, IoRedisStore, PolicyHashMismatchError, policyHash, type PentosGuard } from '../src/index';
+import { bindPayload, didHash, generateKey, signedNewAgent, signPayload, type Policy } from '@pentos/shared';
+import { createPentosGuard, PolicyHashMismatchError, policyHash, type PentosGuard } from '../src/index';
 import { pentosExpress } from '../src/adapters/express';
-import { startRedis } from './helpers';
+import { startRedis, freePort } from './helpers';
 
 const enabled = process.env.PENTOS_E2E === '1';
 if (enabled) loadEnv({ path: resolve(__dirname, '../../../.env.devnet') });
@@ -60,10 +59,12 @@ describe.skipIf(!enabled)('gateway on the devnet', () => {
     min_reputation: 300,
     require_bound: true,
   };
+  // keys are kept so each agent can sign its own registration (proof of possession)
+  const generated = { a1: PentosAgent.generate(), a2: PentosAgent.generate(), reader: PentosAgent.generate() };
   const agents: Record<'a1' | 'a2' | 'reader', PentosAgent> = {
-    a1: PentosAgent.generate().agent,
-    a2: PentosAgent.generate().agent,
-    reader: PentosAgent.generate().agent,
+    a1: generated.a1.agent,
+    a2: generated.a2.agent,
+    reader: generated.reader.agent,
   };
   let human: Awaited<ReturnType<typeof signer>>;
   let guard: PentosGuard;
@@ -91,22 +92,18 @@ describe.skipIf(!enabled)('gateway on the devnet', () => {
 
     // the human registers three agents; only two may buy tickets
     const exp = Math.floor(Date.now() / 1000) + 86400;
-    const mkAgent = (a: PentosAgent, label: string, scopes: string[]) => ({
-      agent_pubkey: a.pubkeyHex,
-      label,
-      scopes,
-      daily_spend_cap: '0',
-      expiry: exp,
-    });
+    const reg = { chainId: env.PENTOS_CHAIN_ID, contract, owner: human.address };
+    const mkAgent = (k: keyof typeof generated, label: string, scopes: string[]) =>
+      signedNewAgent(generated[k].privateKeyHex, reg, { label, scopes, daily_spend_cap: '0', expiry: exp });
     await human.client.execute(
       human.address,
       contract,
       {
         register_agents: {
           agents: [
-            mkAgent(agents.a1, 'buyer-1', ['tickets:buy', 'api:read']),
-            mkAgent(agents.a2, 'buyer-2', ['tickets:buy', 'api:read']),
-            mkAgent(agents.reader, 'reader', ['api:read']),
+            mkAgent('a1', 'buyer-1', ['tickets:buy', 'api:read']),
+            mkAgent('a2', 'buyer-2', ['tickets:buy', 'api:read']),
+            mkAgent('reader', 'reader', ['api:read']),
           ],
         },
       },
@@ -115,10 +112,12 @@ describe.skipIf(!enabled)('gateway on the devnet', () => {
 
     // the operator registers the service with the policy hash
     const gw = generateKey();
+    // the SDK checks that the service is registered at the origin it calls
+    const port = await freePort();
     await operator.client.execute(
       operator.address,
       contract,
-      { register_service: { service_id: serviceId, gateway_pubkey: gw.pubkeyHex, policy_hash: policyHash(policy), url: 'http://127.0.0.1' } },
+      { register_service: { service_id: serviceId, gateway_pubkey: gw.pubkeyHex, policy_hash: policyHash(policy), url: `http://127.0.0.1:${port}` } },
       1.5,
     );
 
@@ -139,9 +138,9 @@ describe.skipIf(!enabled)('gateway on the devnet', () => {
     app.get('/events', (_req, res) => {
       res.json({ events: ['launch'] });
     });
-    server = app.listen(0);
+    server = app.listen(port, '127.0.0.1');
     await new Promise((r) => server.once('listening', r));
-    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    base = `http://127.0.0.1:${port}`;
   }, 120_000);
 
   afterAll(async () => {

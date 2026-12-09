@@ -3,7 +3,7 @@ import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import { createAttestation, isValidAddress } from './attest';
 import type { AttestorConfig } from './config';
-import { MeIdLookupError, type MeIdSource } from './meid';
+import { lookupMeId, MeIdLookupError, MeIdUnexpectedResponse, type MeIdDecision, type MeIdSource } from './meid';
 
 export interface AttestorDeps {
   config: AttestorConfig;
@@ -39,7 +39,9 @@ export async function buildServer(deps: AttestorDeps): Promise<FastifyInstance> 
   const now = deps.now ?? (() => Date.now());
   const app = Fastify({
     logger: deps.logger ?? { level: process.env.LOG_LEVEL ?? 'info' },
-    trustProxy: true,
+    // Blanket trust let any client pick its IP via X-Forwarded-For and dodge the
+    // per-IP limit (audit S7). Trust exactly the configured number of proxy hops.
+    trustProxy: config.trustProxy > 0 ? (_addr: string, hop: number) => hop < config.trustProxy : false,
     genReqId: () => crypto.randomUUID(),
   });
 
@@ -79,28 +81,35 @@ export async function buildServer(deps: AttestorDeps): Promise<FastifyInstance> 
       if (!isValidAddress(address, config.prefix)) {
         return reply.code(400).send({ reason: 'invalid_address', checked_address: address });
       }
-      const limit = addressLimiter.take(address, now());
+      // Keyed by (client IP, address): keyed by the address alone, anyone could burn
+      // a victim's 3/min and lock them out of binding (audit S7).
+      const limit = addressLimiter.take(`${req.ip}|${address}`, now());
       if (!limit.ok) {
         reply.header('retry-after', String(limit.retryAfterSecs));
         return reply.code(429).send({ reason: 'rate_limited', retry_after: limit.retryAfterSecs });
       }
 
-      let result;
+      let decision: MeIdDecision;
       try {
-        result = await meid.getMeIdByAddress(address);
+        decision = await lookupMeId(meid, address, { subAccounts: config.subAccountLookup, policy: config.policy });
       } catch (err) {
         const status = err instanceof MeIdLookupError ? err.status : undefined;
+        if (err instanceof MeIdUnexpectedResponse) {
+          req.log.error({ address, err: err.message }, 'meid_unexpected_response');
+          return reply.code(502).send({ reason: 'meid_unexpected_response', checked_address: address });
+        }
         req.log.warn({ address, upstream_status: status, err: (err as Error).message }, 'me_id_lookup_failed');
         return reply.code(502).send({ reason: 'me_id_lookup_failed' });
       }
-      if (!result.hasMeId) {
-        req.log.info({ address }, 'no_me_id');
-        return reply.code(404).send({ reason: 'no_me_id', checked_address: address });
+      if (!decision.ok) {
+        const log = decision.status === 502 ? req.log.error.bind(req.log) : req.log.info.bind(req.log);
+        log({ address, ...decision.extra }, decision.reason);
+        return reply.code(decision.status).send({ reason: decision.reason, checked_address: address, ...decision.extra });
       }
 
       const att = createAttestation({
         address,
-        did: result.info.did,
+        did: decision.did,
         chainId: config.chainId,
         contract: config.contract,
         privateKeyHex: config.privateKeyHex,
@@ -109,8 +118,8 @@ export async function buildServer(deps: AttestorDeps): Promise<FastifyInstance> 
         now: Math.floor(now() / 1000),
       });
       // Never log the raw DID: address, did_hash and expiry only (spec 9).
-      req.log.info({ address, did_hash: att.did_hash, expiry: att.expiry }, 'attested');
-      return reply.send({ ...att, did_source: meid.kind });
+      req.log.info({ address, did_hash: att.did_hash, expiry: att.expiry, via: decision.via }, 'attested');
+      return reply.send({ ...att, did_source: meid.kind, me_id_via: decision.via });
     },
   );
 

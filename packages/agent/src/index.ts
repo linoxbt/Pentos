@@ -11,9 +11,11 @@ import {
   type AgentView,
   type Discovery,
   type GatewayErrorCode,
+  type ServiceView,
 } from '@pentos/shared';
+import type { CosmWasmClient } from '@cosmjs/cosmwasm-stargate';
 
-export type { AgentView, Discovery as PentosDiscovery };
+export type { AgentView, ServiceView, Discovery as PentosDiscovery };
 
 export const QUOTA_PROBE_PATH = '/pentos/v1/quota';
 export const DISCOVERY_PATH = '/.well-known/pentos.json';
@@ -29,6 +31,30 @@ export interface PentosOpts {
   now?: () => number;
   /** override the contract Agent query (tests, custom transports) */
   queryAgent?: (pubkeyHex: string) => Promise<AgentView>;
+  /**
+   * Before signing a request for a service id, check on-chain that the id is
+   * registered and that its registered URL has the origin being called, so a
+   * host cannot claim another service's id and replay the signed request there
+   * (audit S9). Default: on whenever a chain reader is available (queryService,
+   * or rpc + contract); `true` makes a missing reader an error; `false` skips
+   * the check (local tests).
+   */
+  verifyService?: boolean;
+  /** override the contract Service query (tests, custom transports) */
+  queryService?: (serviceId: string) => Promise<ServiceView | null>;
+  /** how long a verified (service id, origin) pair is trusted; default 10 minutes */
+  serviceCacheMs?: number;
+}
+
+/** The service id a host claims does not belong to it (audit S9). Nothing was signed or sent. */
+export class ServiceVerificationError extends Error {
+  constructor(
+    readonly code: 'service_not_registered' | 'service_origin_mismatch' | 'service_url_invalid' | 'no_chain_reader',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ServiceVerificationError';
+  }
 }
 
 export class PentosError extends Error {
@@ -79,6 +105,12 @@ export class PentosAgent {
   readonly #sk: string;
   readonly #opts: PentosOpts;
   readonly #discovered = new Map<string, Promise<Discovery>>();
+  readonly #verified = new Map<string, { p: Promise<void>; exp: number }>();
+  #client?: Promise<CosmWasmClient>;
+  /** serialises pay() on this instance (audit B10) */
+  #payTail: Promise<unknown> = Promise.resolve();
+  /** next pay nonce, known locally after a success; undefined = read it from the chain */
+  #nextNonce?: number;
 
   private constructor(privateKeyHex: string, opts: PentosOpts = {}) {
     if (!/^[0-9a-f]{64}$/i.test(privateKeyHex)) throw new Error('private key must be 32 bytes hex');
@@ -118,7 +150,8 @@ export class PentosAgent {
     let p = this.#discovered.get(origin);
     if (!p) {
       p = (async () => {
-        const res = await this.f(origin + DISCOVERY_PATH, { headers: { accept: 'application/json' } });
+        // no redirects: the discovery document must come from the origin itself
+        const res = await this.f(origin + DISCOVERY_PATH, { headers: { accept: 'application/json' }, redirect: 'manual' });
         if (!res.ok) throw new Error(`discovery failed at ${origin}: HTTP ${res.status}`);
         const d = (await res.json()) as Discovery;
         if (d?.pentos !== '1' || typeof d.service_id !== 'string') {
@@ -159,6 +192,7 @@ export class PentosAgent {
   /**
    * Signed fetch. Hashes the exact bytes it sends. Throws PentosError when the
    * gateway answers with a Pentos error code; other responses are returned as is.
+   * Redirects are returned, not followed, unless init.redirect says otherwise.
    */
   async fetch(url: string | URL, init: PentosFetchInit = {}): Promise<Response> {
     const { serviceId: sid, body, ...rest } = init;
@@ -171,8 +205,11 @@ export class PentosAgent {
       headers.set('content-type', 'text/plain;charset=UTF-8');
     }
     const serviceId = sid ?? (await this.discover(u.origin)).service_id;
+    await this.verifyService(serviceId, u.origin);
     for (const [k, v] of Object.entries(this.signRequest({ serviceId, method, url: u, body: bytes }))) headers.set(k, v);
-    const res = await this.f(u, { ...rest, method, headers, body: bytes.length ? (bytes as BodyInit) : undefined });
+    // Redirects are not followed unless the caller asks: following one would send
+    // the signed X-Pentos-* headers to whatever origin the redirect names.
+    const res = await this.f(u, { ...rest, redirect: rest.redirect ?? 'manual', method, headers, body: bytes.length ? (bytes as BodyInit) : undefined });
     await throwIfPentosError(res);
     return res;
   }
@@ -189,26 +226,99 @@ export class PentosAgent {
     return { remaining, resetsAt };
   }
 
+  private chainConfig(): { rpc?: string; contract?: string } {
+    return { rpc: this.#opts.rpc ?? env('PENTOS_RPC'), contract: this.#opts.contract ?? env('PENTOS_CONTRACT') };
+  }
+
+  /** One CosmWasm client per instance, connected on first use (and again after a failed connect). */
+  private async query<T>(msg: object, what: string): Promise<T> {
+    const { rpc, contract } = this.chainConfig();
+    if (!rpc || !contract) throw new Error(`${what} needs opts.rpc and opts.contract (or PENTOS_RPC / PENTOS_CONTRACT)`);
+    if (!this.#client) {
+      const p = import('@cosmjs/cosmwasm-stargate').then(({ CosmWasmClient }) => CosmWasmClient.connect(rpc));
+      p.catch(() => {
+        if (this.#client === p) this.#client = undefined;
+      });
+      this.#client = p;
+    }
+    const client = await this.#client;
+    return (await client.queryContractSmart(contract, msg)) as T;
+  }
+
+  /** Disconnect the chain client, if one was opened. The agent stays usable (it reconnects on demand). */
+  async close(): Promise<void> {
+    const c = this.#client;
+    this.#client = undefined;
+    if (c) (await c.catch(() => undefined))?.disconnect();
+  }
+
   /** The contract's Agent query for this key. */
   async status(): Promise<AgentView> {
     if (this.#opts.queryAgent) return this.#opts.queryAgent(this.pubkeyHex);
-    const rpc = this.#opts.rpc ?? env('PENTOS_RPC');
-    const contract = this.#opts.contract ?? env('PENTOS_CONTRACT');
-    if (!rpc || !contract) throw new Error('status() needs opts.rpc and opts.contract (or PENTOS_RPC / PENTOS_CONTRACT)');
-    const { CosmWasmClient } = await import('@cosmjs/cosmwasm-stargate');
-    const client = await CosmWasmClient.connect(rpc);
-    try {
-      return (await client.queryContractSmart(contract, { agent: { agent_pubkey: this.pubkeyHex } })) as AgentView;
-    } finally {
-      client.disconnect();
+    return this.query<AgentView>({ agent: { agent_pubkey: this.pubkeyHex } }, 'status()');
+  }
+
+  /**
+   * Check that `serviceId` is registered on-chain with a URL on `origin`
+   * (audit S9). Cached per (service id, origin). Throws ServiceVerificationError.
+   * fetch() and quota() call this before signing; call it yourself before using
+   * signRequest() with a custom transport.
+   */
+  async verifyService(serviceId: string, origin: string): Promise<void> {
+    const mode = this.#opts.verifyService;
+    if (mode === false) return;
+    const { rpc, contract } = this.chainConfig();
+    const reader =
+      this.#opts.queryService ??
+      (rpc && contract ? (id: string) => this.query<ServiceView | null>({ service: { service_id: id } }, 'service verification') : undefined);
+    if (!reader) {
+      if (mode === true) {
+        throw new ServiceVerificationError('no_chain_reader', 'verifyService needs opts.rpc and opts.contract (or queryService) to read the service registry');
+      }
+      return;
     }
+    const want = new URL(origin).origin;
+    const key = `${serviceId}\n${want}`;
+    const now = this.#opts.now?.() ?? Date.now();
+    const hit = this.#verified.get(key);
+    if (hit && hit.exp > now) return hit.p;
+    const p = (async () => {
+      const svc = await reader(serviceId);
+      if (!svc) throw new ServiceVerificationError('service_not_registered', `service "${serviceId}" claimed by ${want} is not registered on-chain`);
+      let registered: string;
+      try {
+        registered = new URL(svc.url).origin;
+      } catch {
+        throw new ServiceVerificationError('service_url_invalid', `service "${serviceId}" has no valid registered url`);
+      }
+      if (registered !== want) {
+        throw new ServiceVerificationError(
+          'service_origin_mismatch',
+          `service "${serviceId}" is registered at ${registered}, not ${want}: refusing to sign a request for it`,
+        );
+      }
+    })();
+    p.catch(() => {
+      if (this.#verified.get(key)?.p === p) this.#verified.delete(key);
+    });
+    this.#verified.set(key, { p, exp: now + (this.#opts.serviceCacheMs ?? 600_000) });
+    return p;
+  }
+
+  /** Run pays one at a time on this instance, so two concurrent pays never sign the same nonce (audit B10). */
+  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.#payTail.then(fn, fn);
+    this.#payTail = run.catch(() => undefined);
+    return run;
   }
 
   /**
    * Pay from the human's vault through a relayer (spec 6.3.4, 12). Signs
-   * pentos/pay/v1|... with nonce = status().nonce + 1, posts it, and retries once
-   * with a fresh nonce on BadNonce. Throws PentosError { status, code } where code
-   * is the contract error (HumanCapExceeded, AgentCapExceeded, ...) or a relayer code.
+   * pentos/pay/v1|... with the next nonce (status().nonce + 1, then a local
+   * counter after each success), posts it, and on BadNonce resyncs from the chain
+   * and retries once. Concurrent calls on one instance run one at a time. Throws
+   * PentosError { status, code } where code is the contract error
+   * (HumanCapExceeded, AgentCapExceeded, ...) or a relayer code.
    */
   async pay(p: { to: string; amount: string | bigint; expiresInSecs?: number }): Promise<{ txHash: string; height: number }> {
     const relayer = this.#opts.relayerUrl ?? env('PENTOS_RELAYER_URL');
@@ -220,23 +330,38 @@ export class PentosAgent {
     const amount = String(p.amount);
     if (!/^[1-9][0-9]*$/.test(amount)) throw new TypeError('amount must be a positive integer in base units (umec)');
     const ttl = p.expiresInSecs ?? 120;
-    for (let attempt = 0; ; attempt++) {
-      const nonce = (await this.status()).nonce + 1;
-      const expiry = this.nowSecs() + ttl;
-      const sig = signPayload(
-        this.#sk,
-        payPayload({ chainId, contract, agentPubkey: this.pubkeyHex, to: p.to, amount, nonce, expiry }),
-      );
-      const res = await this.f(new URL('/v1/pay', relayer), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ agent_pubkey: this.pubkeyHex, to: p.to, amount, nonce, expiry, sig }),
-      });
-      const body = (await res.json().catch(() => ({}))) as { tx_hash?: string; height?: number; reason?: string };
-      if (res.ok && body.tx_hash) return { txHash: body.tx_hash, height: body.height ?? 0 };
-      if (attempt === 0 && body.reason === 'BadNonce') continue;
-      throw new PentosError(res.status, body.reason ?? `http_${res.status}`, undefined, undefined, body);
-    }
+    // keep any base path: new URL('/v1/pay', 'https://h/relayer/') would drop "/relayer"
+    const payUrl = new URL('v1/pay', relayer.endsWith('/') ? relayer : `${relayer}/`);
+    return this.exclusive(async () => {
+      for (let attempt = 0; ; attempt++) {
+        const nonce = this.#nextNonce ?? (await this.status()).nonce + 1;
+        const expiry = this.nowSecs() + ttl;
+        const sig = signPayload(
+          this.#sk,
+          payPayload({ chainId, contract, agentPubkey: this.pubkeyHex, to: p.to, amount, nonce, expiry }),
+        );
+        let res: Response;
+        try {
+          res = await this.f(payUrl, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agent_pubkey: this.pubkeyHex, to: p.to, amount, nonce, expiry, sig }),
+          });
+        } catch (e) {
+          this.#nextNonce = undefined; // unknown whether it landed: resync next time
+          throw e;
+        }
+        const body = (await res.json().catch(() => ({}))) as { tx_hash?: string; height?: number; reason?: string };
+        if (res.ok && body.tx_hash) {
+          this.#nextNonce = nonce + 1;
+          return { txHash: body.tx_hash, height: body.height ?? 0 };
+        }
+        // a refusal usually leaves the nonce unused, but a timeout may not: resync from the chain
+        this.#nextNonce = undefined;
+        if (attempt === 0 && body.reason === 'BadNonce') continue;
+        throw new PentosError(res.status, body.reason ?? `http_${res.status}`, undefined, undefined, body);
+      }
+    });
   }
 }
 

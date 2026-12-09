@@ -23,6 +23,11 @@ pub enum ContractError {
     #[error("DidAlreadyBound")]
     DidAlreadyBound,
 
+    /// The admin unbound this address from this DID (Unbind); it cannot bind
+    /// the DID again. Added in 0.3.0.
+    #[error("DidUnbound")]
+    DidUnbound,
+
     /// The sender is already bound to a different DID. Not in spec 8.8; added
     /// so one address can never hold two DIDs.
     #[error("AddressAlreadyBound")]
@@ -91,6 +96,19 @@ pub enum ContractError {
 
     #[error("PipeInField")]
     PipeInField,
+
+    /// Funds were attached to a message that does not accept them (only
+    /// Deposit and PostBond are payable).
+    #[error("NonPayable")]
+    NonPayable,
+
+    /// RegisterAgents with an empty `agents` list.
+    #[error("EmptyBatch")]
+    EmptyBatch,
+
+    /// `migrate` refused: state of another contract, or a downgrade.
+    #[error("InvalidMigration: {reason}")]
+    InvalidMigration { reason: String },
 }
 
 impl ContractError {

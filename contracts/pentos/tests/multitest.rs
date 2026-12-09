@@ -8,14 +8,15 @@ use sha2::{Digest, Sha256};
 
 use pentos::contract::{execute, instantiate, migrate, query};
 use pentos::msg::{
-    AgentView, ExecuteMsg, InstantiateMsg, NewAgent, PrincipalView, QueryMsg, ReputationView,
-    SpendResponse,
+    AgentSpendResponse, AgentView, ExecuteMsg, InstantiateMsg, NewAgent, PrincipalView, QueryMsg,
+    ReputationView, SpendResponse,
 };
-use pentos::sig::{bind_payload, did_hash, pay_payload};
+use pentos::sig::{bind_payload, did_hash, pay_payload, register_payload};
 use pentos::state::Receipt;
 use pentos::ContractError;
 
 const DENOM: &str = "umec";
+const OTHER_DENOM: &str = "uatom";
 const DAY: u64 = 86_400;
 
 // ---------------------------------------------------------------------------
@@ -83,7 +84,7 @@ impl Suite {
                 for a in funded.iter() {
                     router
                         .bank
-                        .init_balance(storage, a, coins(10_000_000, DENOM))
+                        .init_balance(storage, a, vec![Coin::new(10_000_000, DENOM), Coin::new(1_000_000, OTHER_DENOM)])
                         .unwrap();
                 }
             });
@@ -165,9 +166,22 @@ impl Suite {
         self.exec(owner, &msg, &[]).unwrap();
     }
 
+    /// Registration proof: agent i's key signs pentos/reg/v1|chain|contract|owner|pubkey.
+    fn reg_sig(&self, signer: &SigningKey, owner: &Addr, pubkey: &str) -> String {
+        let payload = register_payload(&self.chain_id(), self.contract.as_str(), owner.as_str(), pubkey);
+        sign(signer, &payload)
+    }
+
+    /// A NewAgent for `self.human`.
     fn new_agent(&self, i: usize, scopes: &[&str], cap: u128) -> NewAgent {
+        self.new_agent_for(&self.human, i, scopes, cap)
+    }
+
+    fn new_agent_for(&self, owner: &Addr, i: usize, scopes: &[&str], cap: u128) -> NewAgent {
+        let pk = pubkey_hex(&agent_key(i));
         NewAgent {
-            agent_pubkey: pubkey_hex(&agent_key(i)),
+            sig: self.reg_sig(&agent_key(i), owner, &pk),
+            agent_pubkey: pk,
             label: format!("swarm-{i:02}"),
             scopes: scopes.iter().map(|s| s.to_string()).collect(),
             daily_spend_cap: Uint128::new(cap),
@@ -176,7 +190,7 @@ impl Suite {
     }
 
     fn register(&mut self, owner: &Addr, range: std::ops::Range<usize>, scopes: &[&str], cap: u128) {
-        let agents = range.map(|i| self.new_agent(i, scopes, cap)).collect();
+        let agents = range.map(|i| self.new_agent_for(owner, i, scopes, cap)).collect();
         self.exec(owner, &ExecuteMsg::RegisterAgents { agents }, &[]).unwrap();
     }
 
@@ -261,6 +275,15 @@ fn has_event(res: &cw_multi_test::AppResponse, ty: &str) -> bool {
     res.events.iter().any(|e| e.ty == ty)
 }
 
+/// Value of attribute `key` on the first event of type `ty`.
+fn attr(res: &cw_multi_test::AppResponse, ty: &str, key: &str) -> Option<String> {
+    res.events
+        .iter()
+        .find(|e| e.ty == ty)
+        .and_then(|e| e.attributes.iter().find(|a| a.key == key))
+        .map(|a| a.value.clone())
+}
+
 // ---------------------------------------------------------------------------
 // T1..T3 binding
 // ---------------------------------------------------------------------------
@@ -273,6 +296,10 @@ fn t1_bind_with_valid_attestation() {
     let msg = s.bind_msg_with(&s.attestor.clone(), &human, "did:me:alice", expiry);
     let res = s.exec(&human, &msg, &[]).unwrap();
     assert!(has_event(&res, "wasm-principal_bind"));
+    assert_eq!(attr(&res, "wasm-principal_bind", "owner").as_deref(), Some(human.as_str()));
+    assert_eq!(attr(&res, "wasm-principal_bind", "did_hash"), Some(did_hash("did:me:alice")));
+    assert_eq!(attr(&res, "wasm-principal_bind", "attested_until"), Some(expiry.to_string()));
+    assert!(!has_event(&res, "wasm-principal_detach"));
 
     let p = s.principal(&human).unwrap();
     assert_eq!(p.did_hash, did_hash("did:me:alice"));
@@ -401,7 +428,7 @@ fn t4_register_50_agents_in_one_tx() {
     // 51 in a batch, and 0 in a batch, are refused
     let too_many: Vec<NewAgent> = (100..151).map(|i| s.new_agent(i, &["api:read"], 0)).collect();
     assert_eq!(s.exec(&human, &ExecuteMsg::RegisterAgents { agents: too_many }, &[]).unwrap_err(), ContractError::BatchTooLarge);
-    assert_eq!(s.exec(&human, &ExecuteMsg::RegisterAgents { agents: vec![] }, &[]).unwrap_err(), ContractError::BatchTooLarge);
+    assert_eq!(s.exec(&human, &ExecuteMsg::RegisterAgents { agents: vec![] }, &[]).unwrap_err(), ContractError::EmptyBatch);
 
     // duplicate pubkey
     let dup = vec![s.new_agent(0, &["api:read"], 0)];
@@ -645,6 +672,27 @@ fn t10_non_operator_cannot_post_receipts_or_reports() {
     assert_eq!(s.exec(&human, &report, &[]).unwrap_err(), ContractError::Unauthorized);
     let update = ExecuteMsg::UpdatePolicy { service_id: "ticketdrop-demo".into(), policy_hash: "00".repeat(32), gateway_pubkey: None, url: None };
     assert_eq!(s.exec(&human, &update, &[]).unwrap_err(), ContractError::Unauthorized);
+
+    // The operator of service A cannot act on service B.
+    let op_a = s.operator.clone();
+    let op_b = s.app.api().addr_make("operator-b");
+    s.exec(
+        &op_b,
+        &ExecuteMsg::RegisterService { service_id: "other-svc".into(), gateway_pubkey: pubkey_hex(&key(8)), policy_hash: "ab".repeat(32), url: "https://b.example".into() },
+        &[],
+    )
+    .unwrap();
+    let on_b = |m: &ExecuteMsg| -> ExecuteMsg {
+        let mut v = serde_json::to_value(m).unwrap();
+        let inner = v.as_object_mut().unwrap().values_mut().next().unwrap();
+        inner["service_id"] = "other-svc".into();
+        serde_json::from_value(v).unwrap()
+    };
+    assert_eq!(s.exec(&op_a, &on_b(&receipt), &[]).unwrap_err(), ContractError::Unauthorized);
+    assert_eq!(s.exec(&op_a, &on_b(&report), &[]).unwrap_err(), ContractError::Unauthorized);
+    assert_eq!(s.exec(&op_a, &on_b(&update), &[]).unwrap_err(), ContractError::Unauthorized);
+    // and the real operator of B can
+    s.exec(&op_b, &on_b(&update), &[]).unwrap();
 }
 
 #[test]
@@ -658,6 +706,16 @@ fn receipts_per_epoch() {
     assert!(has_event(&res, "wasm-receipt"));
     assert_eq!(s.exec(&op, &msg(epoch - 1), &[]).unwrap_err(), ContractError::ReceiptExists);
     assert_eq!(s.exec(&op, &msg(epoch + 1), &[]).unwrap_err(), ContractError::FutureEpoch);
+    // the epoch still in progress is not closed yet
+    assert_eq!(s.exec(&op, &msg(epoch), &[]).unwrap_err(), ContractError::FutureEpoch);
+    // sanity: at least one human, and no more humans than units
+    let bad = |humans: u32, total_units: u64| ExecuteMsg::SubmitReceipt { service_id: "ticketdrop-demo".into(), epoch: epoch - 2, merkle_root: "cd".repeat(32), total_units, humans };
+    assert_eq!(s.exec(&op, &bad(0, 4), &[]).unwrap_err(), ContractError::field("humans"));
+    assert_eq!(s.exec(&op, &bad(5, 4), &[]).unwrap_err(), ContractError::field("humans"));
+    assert_eq!(s.exec(&op, &bad(1, 0), &[]).unwrap_err(), ContractError::field("humans"));
+    let short_root = ExecuteMsg::SubmitReceipt { service_id: "ticketdrop-demo".into(), epoch: epoch - 2, merkle_root: "cd".repeat(31), total_units: 4, humans: 2 };
+    assert_eq!(s.exec(&op, &short_root, &[]).unwrap_err(), ContractError::field("merkle_root"));
+    s.exec(&op, &bad(4, 4), &[]).unwrap();
     let r: Option<Receipt> = s.q(&QueryMsg::Receipt { service_id: "ticketdrop-demo".into(), epoch: epoch - 1 });
     let r = r.unwrap();
     assert_eq!((r.total_units, r.humans), (4, 2));
@@ -728,6 +786,23 @@ fn t12_fields_containing_pipe_are_rejected() {
     }
     assert_eq!(s.exec(&human, &msg, &[]).unwrap_err(), ContractError::PipeInField);
 
+    // pay `to`
+    s.register(&human, 1..2, &["pay"], 10_000);
+    let mut pay = s.pay_msg(1, &s.merchant.clone(), 100, 1);
+    if let ExecuteMsg::PaySigned { to, .. } = &mut pay {
+        to.push_str("|x");
+    }
+    assert_eq!(s.exec(&s.relayer.clone(), &pay, &[]).unwrap_err(), ContractError::PipeInField);
+
+    // RefreshBinding: its only string field is the attestor signature
+    let refresh = ExecuteMsg::RefreshBinding { expiry: s.now() + DAY, attestor_sig: format!("{}|{}", "ab".repeat(32), "cd".repeat(31)) };
+    assert_eq!(s.exec(&human, &refresh, &[]).unwrap_err(), ContractError::PipeInField);
+
+    // registration proof
+    let mut a = s.new_agent(2, &["api:read"], 0);
+    a.sig = format!("{}|", &a.sig[..127]);
+    assert_eq!(s.exec(&human, &ExecuteMsg::RegisterAgents { agents: vec![a] }, &[]).unwrap_err(), ContractError::PipeInField);
+
     // other shape checks
     let a = s.new_agent(0, &["Bad-Upper"], 0);
     assert_eq!(s.exec(&human, &ExecuteMsg::RegisterAgents { agents: vec![a] }, &[]).unwrap_err(), ContractError::InvalidScope);
@@ -741,7 +816,7 @@ fn admin_rotates_attestor() {
     let mut s = Suite::new();
     let (admin, human) = (s.admin.clone(), s.human.clone());
     let new_key = key(7);
-    let rotate = ExecuteMsg::UpdateConfig { attestor_pubkey: Some(Binary::from(pubkey_bytes(&new_key))), epoch_secs: None, bind_ttl_max_secs: None, max_agents_per_principal: None };
+    let rotate = ExecuteMsg::UpdateConfig { attestor_pubkey: Some(Binary::from(pubkey_bytes(&new_key))), bind_ttl_max_secs: None, max_agents_per_principal: None };
     assert_eq!(s.exec(&human, &rotate, &[]).unwrap_err(), ContractError::Unauthorized);
     s.exec(&admin, &rotate, &[]).unwrap();
     // old attestor no longer accepted, new one is
@@ -821,4 +896,820 @@ fn demo_runs_repeat_same_day_without_dropping_below_policy_minimum() {
     let rep = s.reputation(&human);
     assert_eq!(rep.score, 500 - 100 - 3 * 20);
     assert!(rep.score >= 300, "policy min_reputation is 300");
+}
+
+// ---------------------------------------------------------------------------
+// audit fixes
+// ---------------------------------------------------------------------------
+
+fn high_s(sig_hex: &str) -> String {
+    let low = k256::ecdsa::Signature::from_slice(&hex::decode(sig_hex).unwrap()).unwrap();
+    let (r, s) = low.split_scalars();
+    let high = k256::ecdsa::Signature::from_scalars(r.to_bytes(), (-*s).to_bytes()).unwrap();
+    hex::encode(high.to_bytes())
+}
+
+#[test]
+fn did_rebind_after_lapse_detaches_the_old_principal() {
+    let mut s = Suite::new();
+    let (human, human2) = (s.human.clone(), s.human2.clone());
+    s.bind(&human, "did:me:alice");
+    s.register(&human, 0..3, &["pay"], 10_000);
+    s.exec(&human, &ExecuteMsg::Deposit {}, &coins(5_000, DENOM)).unwrap();
+    s.exec(&human, &ExecuteMsg::PostBond {}, &coins(700, DENOM)).unwrap();
+    let epoch_before = s.principal(&human).unwrap().revocation_epoch;
+
+    // while the binding is live, and during the grace day after it lapses: refused
+    let msg = s.bind_msg_with(&s.attestor.clone(), &human2, "did:me:alice", s.now() + DAY);
+    assert_eq!(s.exec(&human2, &msg, &[]).unwrap_err(), ContractError::DidAlreadyBound);
+    s.advance(7 * DAY);
+    assert!(!s.principal(&human).unwrap().bound);
+    let msg = s.bind_msg_with(&s.attestor.clone(), &human2, "did:me:alice", s.now() + DAY);
+    assert_eq!(s.exec(&human2, &msg, &[]).unwrap_err(), ContractError::DidAlreadyBound);
+    s.advance(DAY - 1);
+    let msg = s.bind_msg_with(&s.attestor.clone(), &human2, "did:me:alice", s.now() + DAY);
+    assert_eq!(s.exec(&human2, &msg, &[]).unwrap_err(), ContractError::DidAlreadyBound);
+
+    // after the grace period a new address with a fresh attestation takes the DID
+    s.advance(1);
+    let msg = s.bind_msg_with(&s.attestor.clone(), &human2, "did:me:alice", s.now() + DAY);
+    let res = s.exec(&human2, &msg, &[]).unwrap();
+    assert_eq!(attr(&res, "wasm-principal_detach", "owner").as_deref(), Some(human.as_str()));
+    assert_eq!(attr(&res, "wasm-principal_detach", "did_hash"), Some(did_hash("did:me:alice")));
+    assert_eq!(attr(&res, "wasm-principal_detach", "reason").as_deref(), Some("rebind"));
+    assert_eq!(attr(&res, "wasm-principal_bind", "owner").as_deref(), Some(human2.as_str()));
+
+    let by_did: Option<PrincipalView> = s.q(&QueryMsg::PrincipalByDid { did_hash: did_hash("did:me:alice") });
+    assert_eq!(by_did.unwrap().owner, human2.to_string());
+
+    // the old principal no longer maps to the DID; its agents are dead
+    let old = s.principal(&human).unwrap();
+    assert_eq!(old.did_hash, "");
+    assert!(!old.bound);
+    assert_eq!(old.revocation_epoch, epoch_before + 1);
+    assert_eq!(old.agent_count, 0);
+    for i in 0..3 {
+        let a = s.agent(i);
+        assert!(!a.valid);
+        // detaching bumped the epoch: a hard refusal, even where require_bound is off
+        assert_eq!(a.reason.as_deref(), Some("epoch"));
+        assert_eq!(a.did_hash, "");
+    }
+    assert_eq!(s.reputation(&human).score, 0);
+
+    // the old address can neither refresh, deposit, register nor bond again ...
+    let refresh_payload = bind_payload(&s.chain_id(), s.contract.as_str(), human.as_str(), "", s.now() + DAY);
+    let refresh = ExecuteMsg::RefreshBinding { expiry: s.now() + DAY, attestor_sig: sign(&s.attestor, &refresh_payload) };
+    assert_eq!(s.exec(&human, &refresh, &[]).unwrap_err(), ContractError::NotBound);
+    assert_eq!(s.exec(&human, &ExecuteMsg::Deposit {}, &coins(1, DENOM)).unwrap_err(), ContractError::NotBound);
+    assert_eq!(s.exec(&human, &ExecuteMsg::PostBond {}, &coins(1, DENOM)).unwrap_err(), ContractError::NotBound);
+    let agents = vec![s.new_agent(10, &["pay"], 0)];
+    assert_eq!(s.exec(&human, &ExecuteMsg::RegisterAgents { agents }, &[]).unwrap_err(), ContractError::NotBound);
+    // ... nor take the DID back
+    let msg = s.bind_msg_with(&s.attestor.clone(), &human, "did:me:alice", s.now() + DAY);
+    assert_eq!(s.exec(&human, &msg, &[]).unwrap_err(), ContractError::DidAlreadyBound);
+
+    // but its funds were neither lost nor moved: vault and bond stay withdrawable
+    let vault: Uint128 = s.q(&QueryMsg::Vault { owner: human.to_string() });
+    assert_eq!(vault, Uint128::new(5_000));
+    let vault2: Uint128 = s.q(&QueryMsg::Vault { owner: human2.to_string() });
+    assert_eq!(vault2, Uint128::zero());
+    let before = s.balance(&human);
+    s.exec(&human, &ExecuteMsg::Withdraw { amount: Uint128::new(5_000) }, &[]).unwrap();
+    s.exec(&human, &ExecuteMsg::WithdrawBond { amount: Uint128::new(700) }, &[]).unwrap();
+    assert_eq!(s.balance(&human), before + 5_700);
+
+    // the old address may bind a different DID; its old agents stay dead
+    let msg = s.bind_msg_with(&s.attestor.clone(), &human, "did:me:carol", s.now() + DAY);
+    s.exec(&human, &msg, &[]).unwrap();
+    let p = s.principal(&human).unwrap();
+    assert_eq!(p.did_hash, did_hash("did:me:carol"));
+    assert!(p.bound);
+    assert_eq!(s.agent(0).reason.as_deref(), Some("epoch"));
+    s.register(&human, 10..11, &["pay"], 0);
+    assert!(s.agent(10).valid);
+
+    // and the new owner of alice works normally
+    s.register(&human2, 20..21, &["pay"], 0);
+    assert!(s.agent(20).valid);
+    assert_eq!(s.agent(20).did_hash, did_hash("did:me:alice"));
+}
+
+#[test]
+fn paying_after_the_binding_lapses_fails() {
+    let mut s = funded_suite(1, 10_000, 100_000);
+    let (relayer, merchant) = (s.relayer.clone(), s.merchant.clone());
+    s.advance(7 * DAY);
+    let msg = s.pay_msg(0, &merchant, 1_000, 1);
+    assert_eq!(s.exec(&relayer, &msg, &[]).unwrap_err(), ContractError::invalid("unbound"));
+}
+
+#[test]
+fn admin_unbind_frees_a_did() {
+    let mut s = funded_suite(2, 10_000, 100_000);
+    let (admin, human, human2, relayer, merchant) = (s.admin.clone(), s.human.clone(), s.human2.clone(), s.relayer.clone(), s.merchant.clone());
+    let dh = did_hash("did:me:alice");
+
+    assert_eq!(s.exec(&human, &ExecuteMsg::Unbind { did_hash: dh.clone() }, &[]).unwrap_err(), ContractError::Unauthorized);
+    assert_eq!(s.exec(&admin, &ExecuteMsg::Unbind { did_hash: did_hash("did:me:nobody") }, &[]).unwrap_err(), ContractError::NotBound);
+    assert_eq!(s.exec(&admin, &ExecuteMsg::Unbind { did_hash: "zz".into() }, &[]).unwrap_err(), ContractError::field("did_hash"));
+
+    // binding still live: the admin can unbind anyway (attestor-key compromise)
+    let res = s.exec(&admin, &ExecuteMsg::Unbind { did_hash: dh.to_uppercase() }, &[]).unwrap();
+    assert_eq!(attr(&res, "wasm-principal_unbind", "did_hash"), Some(dh.clone()));
+    assert_eq!(attr(&res, "wasm-principal_unbind", "owner").as_deref(), Some(human.as_str()));
+    assert_eq!(attr(&res, "wasm-principal_detach", "reason").as_deref(), Some("admin_unbind"));
+
+    let by_did: Option<PrincipalView> = s.q(&QueryMsg::PrincipalByDid { did_hash: dh.clone() });
+    assert!(by_did.is_none());
+    let p = s.principal(&human).unwrap();
+    assert_eq!(p.did_hash, "");
+    assert!(!p.bound);
+    assert_eq!(s.agent(0).reason.as_deref(), Some("epoch"));
+    let msg = s.pay_msg(0, &merchant, 1_000, 1);
+    assert_eq!(s.exec(&relayer, &msg, &[]).unwrap_err(), ContractError::invalid("epoch"));
+
+    // the DID can be bound again right away, by the rightful human's new address
+    let msg = s.bind_msg_with(&s.attestor.clone(), &human2, "did:me:alice", s.now() + DAY);
+    let res = s.exec(&human2, &msg, &[]).unwrap();
+    assert!(!has_event(&res, "wasm-principal_detach"));
+
+    // the old address keeps its vault
+    let vault: Uint128 = s.q(&QueryMsg::Vault { owner: human.to_string() });
+    assert_eq!(vault, Uint128::new(1_000_000));
+    s.exec(&human, &ExecuteMsg::Withdraw { amount: vault }, &[]).unwrap();
+}
+
+#[test]
+fn funds_sent_to_non_payable_messages_are_refused() {
+    let mut s = funded_suite(1, 10_000, 100_000);
+    let (human, admin, relayer, merchant) = (s.human.clone(), s.admin.clone(), s.relayer.clone(), s.merchant.clone());
+    let contract = s.contract.clone();
+    let one = coins(1, DENOM);
+    let pk0 = pubkey_hex(&agent_key(0));
+    s.app.send_tokens(human.clone(), relayer.clone(), &one).unwrap();
+    s.app.send_tokens(human.clone(), admin.clone(), &one).unwrap();
+    let contract_before = s.balance(&contract);
+    let human_before = s.balance(&human);
+
+    let msgs = vec![
+        s.bind_msg_with(&s.attestor.clone(), &human, "did:me:alice", s.now() + DAY),
+        ExecuteMsg::RefreshBinding { expiry: s.now() + DAY, attestor_sig: "00".repeat(64) },
+        ExecuteMsg::SetHumanCap { daily_cap: Uint128::new(1) },
+        ExecuteMsg::RegisterAgents { agents: vec![s.new_agent(5, &["pay"], 0)] },
+        ExecuteMsg::UpdateAgent { agent_pubkey: pk0.clone(), scopes: None, daily_spend_cap: None, expiry: None, label: Some("x".into()) },
+        ExecuteMsg::RevokeAgent { agent_pubkey: pk0.clone() },
+        ExecuteMsg::RevokeAll {},
+        ExecuteMsg::Withdraw { amount: Uint128::new(1) },
+        ExecuteMsg::WithdrawBond { amount: Uint128::new(1) },
+        ExecuteMsg::RegisterService { service_id: "svc-pay".into(), gateway_pubkey: pubkey_hex(&key(9)), policy_hash: "ab".repeat(32), url: "https://x.io".into() },
+        ExecuteMsg::AcceptAdmin {},
+    ];
+    for m in &msgs {
+        assert_eq!(s.exec(&human, m, &one).unwrap_err(), ContractError::NonPayable, "{m:?}");
+    }
+    let pay = s.pay_msg(0, &merchant, 1_000, 1);
+    assert_eq!(s.exec(&relayer, &pay, &one).unwrap_err(), ContractError::NonPayable);
+    let admin_msgs = vec![
+        ExecuteMsg::UpdateConfig { attestor_pubkey: None, bind_ttl_max_secs: Some(DAY), max_agents_per_principal: None },
+        ExecuteMsg::ProposeAdmin { new_admin: human.to_string() },
+        ExecuteMsg::Unbind { did_hash: did_hash("did:me:alice") },
+        ExecuteMsg::VerifyService { service_id: "nope".into(), verified: true },
+    ];
+    for m in &admin_msgs {
+        assert_eq!(s.exec(&admin, m, &one).unwrap_err(), ContractError::NonPayable, "{m:?}");
+    }
+    assert_eq!(s.balance(&contract), contract_before);
+    assert_eq!(s.balance(&human), human_before);
+
+    // the payable ones still work
+    s.exec(&human, &ExecuteMsg::Deposit {}, &one).unwrap();
+    s.exec(&human, &ExecuteMsg::PostBond {}, &one).unwrap();
+}
+
+#[test]
+fn deposit_with_wrong_denom_or_several_coins() {
+    let mut s = Suite::new();
+    let human = s.human.clone();
+    s.bind(&human, "did:me:alice");
+    assert_eq!(s.exec(&human, &ExecuteMsg::Deposit {}, &coins(100, OTHER_DENOM)).unwrap_err(), ContractError::WrongDenom);
+    let both = vec![Coin::new(100, DENOM), Coin::new(100, OTHER_DENOM)];
+    assert_eq!(s.exec(&human, &ExecuteMsg::Deposit {}, &both).unwrap_err(), ContractError::WrongDenom);
+    assert_eq!(s.exec(&human, &ExecuteMsg::PostBond {}, &both).unwrap_err(), ContractError::WrongDenom);
+    let vault: Uint128 = s.q(&QueryMsg::Vault { owner: human.to_string() });
+    assert_eq!(vault, Uint128::zero());
+    assert_eq!(s.app.wrap().query_balance(&s.contract, OTHER_DENOM).unwrap().amount, Uint128::zero());
+}
+
+#[test]
+fn high_s_signatures_are_rejected_everywhere() {
+    let mut s = Suite::new();
+    let (human, relayer, merchant) = (s.human.clone(), s.relayer.clone(), s.merchant.clone());
+
+    // bind
+    let mut msg = s.bind_msg_with(&s.attestor.clone(), &human, "did:me:alice", s.now() + DAY);
+    if let ExecuteMsg::BindPrincipal { attestor_sig, .. } = &mut msg {
+        *attestor_sig = high_s(attestor_sig);
+    }
+    assert_eq!(s.exec(&human, &msg, &[]).unwrap_err(), ContractError::InvalidSignature);
+    s.bind(&human, "did:me:alice");
+
+    // refresh
+    let expiry = s.now() + DAY;
+    let payload = bind_payload(&s.chain_id(), s.contract.as_str(), human.as_str(), &did_hash("did:me:alice"), expiry);
+    let low = sign(&s.attestor, &payload);
+    let refresh = ExecuteMsg::RefreshBinding { expiry, attestor_sig: high_s(&low) };
+    assert_eq!(s.exec(&human, &refresh, &[]).unwrap_err(), ContractError::InvalidSignature);
+    s.exec(&human, &ExecuteMsg::RefreshBinding { expiry, attestor_sig: low }, &[]).unwrap();
+
+    // registration proof
+    let mut a = s.new_agent(0, &["pay"], 10_000);
+    a.sig = high_s(&a.sig);
+    assert_eq!(s.exec(&human, &ExecuteMsg::RegisterAgents { agents: vec![a] }, &[]).unwrap_err(), ContractError::InvalidSignature);
+    s.register(&human, 0..1, &["pay"], 10_000);
+
+    // payment
+    s.exec(&human, &ExecuteMsg::Deposit {}, &coins(10_000, DENOM)).unwrap();
+    s.exec(&human, &ExecuteMsg::SetHumanCap { daily_cap: Uint128::new(10_000) }, &[]).unwrap();
+    let mut pay = s.pay_msg(0, &merchant, 1_000, 1);
+    let good = pay.clone();
+    if let ExecuteMsg::PaySigned { sig, .. } = &mut pay {
+        *sig = high_s(sig);
+    }
+    assert_eq!(s.exec(&relayer, &pay, &[]).unwrap_err(), ContractError::InvalidSignature);
+    s.exec(&relayer, &good, &[]).unwrap();
+}
+
+#[test]
+fn revoke_counts_only_agents_that_were_valid() {
+    let mut s = Suite::new();
+    let human = s.human.clone();
+    s.bind(&human, "did:me:alice");
+    s.register(&human, 0..2, &["api:read"], 0);
+    let mut short = s.new_agent(2, &["api:read"], 0);
+    short.expiry = s.now() + 100;
+    s.exec(&human, &ExecuteMsg::RegisterAgents { agents: vec![short] }, &[]).unwrap();
+    let revoke = |i: usize| ExecuteMsg::RevokeAgent { agent_pubkey: pubkey_hex(&agent_key(i)) };
+
+    // a valid agent: counted
+    let res = s.exec(&human, &revoke(0), &[]).unwrap();
+    assert_eq!(attr(&res, "wasm-agent_revoke", "counted").as_deref(), Some("true"));
+    assert_eq!(s.principal(&human).unwrap().revocations, 1);
+
+    // twice: refused, nothing counted
+    assert_eq!(s.exec(&human, &revoke(0), &[]).unwrap_err(), ContractError::invalid("revoked"));
+    assert_eq!(s.principal(&human).unwrap().revocations, 1);
+
+    // expired: allowed as cleanup, not counted
+    s.advance(100);
+    let res = s.exec(&human, &revoke(2), &[]).unwrap();
+    assert_eq!(attr(&res, "wasm-agent_revoke", "counted").as_deref(), Some("false"));
+    assert_eq!(s.agent(2).reason.as_deref(), Some("revoked"));
+    assert_eq!(s.principal(&human).unwrap().revocations, 1);
+
+    // killed by RevokeAll (counts once), then cleaned up for free
+    s.exec(&human, &ExecuteMsg::RevokeAll {}, &[]).unwrap();
+    assert_eq!(s.principal(&human).unwrap().revocations, 2);
+    let res = s.exec(&human, &revoke(1), &[]).unwrap();
+    assert_eq!(attr(&res, "wasm-agent_revoke", "counted").as_deref(), Some("false"));
+    assert_eq!(s.principal(&human).unwrap().revocations, 2);
+
+    // so revoking a big dead batch costs no reputation
+    s.register(&human, 10..40, &["api:read"], 0);
+    s.exec(&human, &ExecuteMsg::RevokeAll {}, &[]).unwrap();
+    for i in 10..40 {
+        s.exec(&human, &revoke(i), &[]).unwrap();
+    }
+    let rep = s.reputation(&human);
+    assert_eq!(rep.revocations, 3);
+    assert_eq!(rep.score, 500 - 3 * 20);
+}
+
+#[test]
+fn registration_needs_a_proof_of_key_possession() {
+    let mut s = Suite::new();
+    let (human, human2) = (s.human.clone(), s.human2.clone());
+    s.bind(&human, "did:me:alice");
+    s.bind(&human2, "did:me:bob");
+    let reg = |a: NewAgent| ExecuteMsg::RegisterAgents { agents: vec![a] };
+
+    // missing (empty) signature
+    let mut a = s.new_agent(0, &["pay"], 0);
+    a.sig = String::new();
+    assert_eq!(s.exec(&human, &reg(a), &[]).unwrap_err(), ContractError::InvalidSignature);
+
+    // signed by a different key
+    let mut a = s.new_agent(0, &["pay"], 0);
+    a.sig = s.reg_sig(&agent_key(1), &human, &a.agent_pubkey);
+    assert_eq!(s.exec(&human, &reg(a), &[]).unwrap_err(), ContractError::InvalidSignature);
+
+    // a proof made for another owner cannot be replayed (front-running / squatting)
+    let for_human = s.new_agent_for(&human, 0, &["pay"], 0);
+    assert_eq!(s.exec(&human2, &reg(for_human.clone()), &[]).unwrap_err(), ContractError::InvalidSignature);
+
+    // a proof for another chain does not verify either
+    let mut a = s.new_agent(0, &["pay"], 0);
+    a.sig = sign(&agent_key(0), &register_payload("other-chain", s.contract.as_str(), human.as_str(), &a.agent_pubkey));
+    assert_eq!(s.exec(&human, &reg(a), &[]).unwrap_err(), ContractError::InvalidSignature);
+
+    // one bad proof fails the whole batch
+    let mut bad = s.new_agent(1, &["pay"], 0);
+    bad.sig = "00".repeat(64);
+    let agents = vec![s.new_agent(2, &["pay"], 0), bad];
+    assert_eq!(s.exec(&human, &ExecuteMsg::RegisterAgents { agents }, &[]).unwrap_err(), ContractError::InvalidSignature);
+    assert_eq!(s.principal(&human).unwrap().agent_count, 0);
+
+    // the field is required in the JSON message
+    let raw = serde_json::json!({ "register_agents": { "agents": [{
+        "agent_pubkey": pubkey_hex(&agent_key(0)), "label": "x", "scopes": ["pay"], "daily_spend_cap": "0", "expiry": s.now() + DAY
+    }]}});
+    let err = s.app.execute_contract(human.clone(), s.contract.clone(), &raw, &[]).unwrap_err();
+    assert!(format!("{err:?}").contains("sig"), "{err:?}");
+
+    // the genuine proof works
+    s.exec(&human, &reg(for_human), &[]).unwrap();
+    assert!(s.agent(0).valid);
+}
+
+#[test]
+fn expiries_are_bounded_without_panicking() {
+    let mut s = funded_suite(1, 10_000, 100_000);
+    let (human, relayer, merchant) = (s.human.clone(), s.relayer.clone(), s.merchant.clone());
+    let now = s.now();
+
+    // bind: a far-future expiry is outside the attestation window
+    let msg = s.bind_msg_with(&s.attestor.clone(), &human, "did:me:alice", u64::MAX);
+    assert_eq!(s.exec(&human, &msg, &[]).unwrap_err(), ContractError::AttestationExpired);
+
+    // register
+    for bad in [u64::MAX, u64::MAX / 1_000_000_000 + 1, now + 365 * DAY + 1, now] {
+        let mut a = s.new_agent(1, &["pay"], 0);
+        a.expiry = bad;
+        assert_eq!(s.exec(&human, &ExecuteMsg::RegisterAgents { agents: vec![a] }, &[]).unwrap_err(), ContractError::field("expiry"), "{bad}");
+    }
+    let mut a = s.new_agent(1, &["pay"], 0);
+    a.expiry = now + 365 * DAY;
+    s.exec(&human, &ExecuteMsg::RegisterAgents { agents: vec![a] }, &[]).unwrap();
+
+    // UpdateAgent
+    let pk0 = pubkey_hex(&agent_key(0));
+    let upd = |e: u64| ExecuteMsg::UpdateAgent { agent_pubkey: pk0.clone(), scopes: None, daily_spend_cap: None, expiry: Some(e), label: None };
+    for bad in [u64::MAX, now + 365 * DAY + 1, now, now - 1] {
+        assert_eq!(s.exec(&human, &upd(bad), &[]).unwrap_err(), ContractError::field("expiry"), "{bad}");
+    }
+    s.exec(&human, &upd(now + 10 * DAY), &[]).unwrap();
+    assert_eq!(s.agent(0).expiry, now + 10 * DAY);
+
+    // pay intent
+    for bad in [u64::MAX, now + DAY + 1] {
+        let mut pay = s.pay_msg(0, &merchant, 1_000, 1);
+        if let ExecuteMsg::PaySigned { expiry, sig, agent_pubkey, to, amount, nonce } = &mut pay {
+            *expiry = bad;
+            let payload = pay_payload(&s.chain_id(), s.contract.as_str(), agent_pubkey, to, &amount.to_string(), *nonce, bad);
+            *sig = sign(&agent_key(0), &payload);
+        }
+        assert_eq!(s.exec(&relayer, &pay, &[]).unwrap_err(), ContractError::field("expiry"), "{bad}");
+    }
+    let msg = s.pay_msg(0, &merchant, 1_000, 1);
+    s.exec(&relayer, &msg, &[]).unwrap();
+}
+
+#[test]
+fn per_agent_cap_resets_at_the_utc_day_boundary_and_spend_is_pruned() {
+    let mut s = funded_suite(2, 3_000, 100_000);
+    let (relayer, merchant, human) = (s.relayer.clone(), s.merchant.clone(), s.human.clone());
+    // move to 10 s before UTC midnight
+    let to_midnight = DAY - s.now() % DAY;
+    s.advance(to_midnight - 10);
+    let day0 = s.now() / DAY;
+    let spend = |s: &Suite, i: usize, day: Option<u64>| -> AgentSpendResponse { s.q(&QueryMsg::AgentSpend { agent_pubkey: pubkey_hex(&agent_key(i)), day }) };
+
+    let m = s.pay_msg(0, &merchant, 2_000, 1);
+    s.exec(&relayer, &m, &[]).unwrap();
+    let m = s.pay_msg(1, &merchant, 500, 1);
+    s.exec(&relayer, &m, &[]).unwrap();
+    let a: AgentSpendResponse = s.q(&QueryMsg::AgentSpend { agent_pubkey: pubkey_hex(&agent_key(0)).to_uppercase(), day: None });
+    assert_eq!((a.spent, a.cap, a.day), (Uint128::new(2_000), Uint128::new(3_000), day0));
+    assert_eq!(a.owner, human.to_string());
+    let m = s.pay_msg(0, &merchant, 1_001, 2);
+    assert_eq!(s.exec(&relayer, &m, &[]).unwrap_err(), ContractError::AgentCapExceeded);
+
+    // one second before midnight: still capped; just after: a fresh day
+    s.advance(9);
+    let m = s.pay_msg(0, &merchant, 1_001, 2);
+    assert_eq!(s.exec(&relayer, &m, &[]).unwrap_err(), ContractError::AgentCapExceeded);
+    s.advance(2);
+    assert_eq!(s.now() / DAY, day0 + 1);
+    let m = s.pay_msg(0, &merchant, 3_000, 2);
+    s.exec(&relayer, &m, &[]).unwrap();
+    let a = spend(&s, 0, None);
+    assert_eq!((a.spent, a.day), (Uint128::new(3_000), day0 + 1));
+    let m = s.pay_msg(0, &merchant, 1, 3);
+    assert_eq!(s.exec(&relayer, &m, &[]).unwrap_err(), ContractError::AgentCapExceeded);
+
+    // yesterday's per-agent and per-human entries were pruned on the first write today
+    assert_eq!(spend(&s, 0, Some(day0)).spent, Uint128::zero());
+    let old_human: SpendResponse = s.q(&QueryMsg::Spend { owner: human.to_string(), day: Some(day0) });
+    assert_eq!(old_human.human_spent, Uint128::zero());
+    let today: SpendResponse = s.q(&QueryMsg::Spend { owner: human.to_string(), day: None });
+    assert_eq!(today.human_spent, Uint128::new(3_000));
+    // agent 1 has not paid today, so its day-0 entry is still there
+    assert_eq!(spend(&s, 1, Some(day0)).spent, Uint128::new(500));
+
+    let missing = s.app.wrap().query_wasm_smart::<AgentSpendResponse>(s.contract.clone(), &QueryMsg::AgentSpend { agent_pubkey: pubkey_hex(&key(3)), day: None });
+    assert!(missing.is_err());
+}
+
+#[test]
+fn human_cap_defaults_to_zero() {
+    let mut s = Suite::new();
+    let (human, relayer, merchant) = (s.human.clone(), s.relayer.clone(), s.merchant.clone());
+    s.bind(&human, "did:me:alice");
+    s.register(&human, 0..1, &["pay"], 10_000);
+    s.exec(&human, &ExecuteMsg::Deposit {}, &coins(10_000, DENOM)).unwrap();
+    // safe default: nothing can be spent until the human sets a cap
+    let m = s.pay_msg(0, &merchant, 1, 1);
+    assert_eq!(s.exec(&relayer, &m, &[]).unwrap_err(), ContractError::HumanCapExceeded);
+    s.exec(&human, &ExecuteMsg::SetHumanCap { daily_cap: Uint128::new(1) }, &[]).unwrap();
+    s.exec(&relayer, &m, &[]).unwrap();
+}
+
+#[test]
+fn update_config_is_validated_and_epoch_secs_is_immutable() {
+    let mut s = Suite::new();
+    let admin = s.admin.clone();
+    let cfg = |ttl: Option<u64>, max: Option<u32>| ExecuteMsg::UpdateConfig { attestor_pubkey: None, bind_ttl_max_secs: ttl, max_agents_per_principal: max };
+    assert_eq!(s.exec(&admin, &cfg(Some(0), None), &[]).unwrap_err(), ContractError::field("bind_ttl_max_secs"));
+    assert_eq!(s.exec(&admin, &cfg(Some(7 * DAY + 1), None), &[]).unwrap_err(), ContractError::field("bind_ttl_max_secs"));
+    assert_eq!(s.exec(&admin, &cfg(None, Some(0)), &[]).unwrap_err(), ContractError::field("max_agents_per_principal"));
+    assert_eq!(s.exec(&admin, &cfg(None, Some(1_001)), &[]).unwrap_err(), ContractError::field("max_agents_per_principal"));
+    let bad_pk = ExecuteMsg::UpdateConfig { attestor_pubkey: Some(Binary::from(vec![0x04; 33])), bind_ttl_max_secs: None, max_agents_per_principal: None };
+    assert_eq!(s.exec(&admin, &bad_pk, &[]).unwrap_err(), ContractError::InvalidPubkey);
+    let res = s.exec(&admin, &cfg(Some(DAY), Some(1_000)), &[]).unwrap();
+    assert_eq!(attr(&res, "wasm-config", "bind_ttl_max_secs"), Some(DAY.to_string()));
+    let c: pentos::state::Config = s.q(&QueryMsg::Config {});
+    assert_eq!((c.bind_ttl_max_secs, c.max_agents_per_principal, c.epoch_secs), (DAY, 1_000, 600));
+
+    // epoch_secs is no longer accepted by UpdateConfig
+    let raw = serde_json::json!({ "update_config": { "epoch_secs": 60 } });
+    assert!(s.app.execute_contract(admin.clone(), s.contract.clone(), &raw, &[]).is_err());
+    let c: pentos::state::Config = s.q(&QueryMsg::Config {});
+    assert_eq!(c.epoch_secs, 600);
+
+    // instantiate applies the same bounds
+    let code_id = s.app.store_code(pentos_contract());
+    let base = InstantiateMsg {
+        admin: admin.to_string(),
+        attestor_pubkey: Binary::from(pubkey_bytes(&key(1))),
+        denom: DENOM.into(),
+        epoch_secs: 600,
+        bind_ttl_max_secs: 7 * DAY,
+        max_agents_per_principal: 100,
+    };
+    let bad = [
+        InstantiateMsg { bind_ttl_max_secs: 7 * DAY + 1, ..base.clone() },
+        InstantiateMsg { bind_ttl_max_secs: 0, ..base.clone() },
+        InstantiateMsg { max_agents_per_principal: 0, ..base.clone() },
+        InstantiateMsg { max_agents_per_principal: 1_001, ..base.clone() },
+        InstantiateMsg { epoch_secs: 0, ..base.clone() },
+    ];
+    for m in &bad {
+        assert!(s.app.instantiate_contract(code_id, admin.clone(), m, &[], "p", None).is_err(), "{m:?}");
+    }
+    s.app.instantiate_contract(code_id, admin.clone(), &base, &[], "p", None).unwrap();
+}
+
+#[test]
+fn admin_transfer_takes_two_steps() {
+    let mut s = Suite::new();
+    let (admin, human, human2) = (s.admin.clone(), s.human.clone(), s.human2.clone());
+    let pending = |s: &Suite| -> Option<String> { s.q(&QueryMsg::PendingAdmin {}) };
+    let propose = |a: &Addr| ExecuteMsg::ProposeAdmin { new_admin: a.to_string() };
+
+    assert!(pending(&s).is_none());
+    assert_eq!(s.exec(&human, &propose(&human), &[]).unwrap_err(), ContractError::Unauthorized);
+    assert_eq!(s.exec(&human, &ExecuteMsg::AcceptAdmin {}, &[]).unwrap_err(), ContractError::Unauthorized);
+    assert!(s.exec(&admin, &ExecuteMsg::ProposeAdmin { new_admin: String::new() }, &[]).is_err());
+
+    let res = s.exec(&admin, &propose(&human), &[]).unwrap();
+    assert_eq!(attr(&res, "wasm-admin_propose", "pending_admin").as_deref(), Some(human.as_str()));
+    assert_eq!(pending(&s).as_deref(), Some(human.as_str()));
+    // proposing does not hand anything over yet
+    let c: pentos::state::Config = s.q(&QueryMsg::Config {});
+    assert_eq!(c.admin, admin);
+    assert_eq!(s.exec(&human2, &ExecuteMsg::AcceptAdmin {}, &[]).unwrap_err(), ContractError::Unauthorized);
+
+    // a new proposal replaces the old one
+    s.exec(&admin, &propose(&human2), &[]).unwrap();
+    assert_eq!(s.exec(&human, &ExecuteMsg::AcceptAdmin {}, &[]).unwrap_err(), ContractError::Unauthorized);
+    let res = s.exec(&human2, &ExecuteMsg::AcceptAdmin {}, &[]).unwrap();
+    assert_eq!(attr(&res, "wasm-admin_accept", "previous_admin").as_deref(), Some(admin.as_str()));
+    let c: pentos::state::Config = s.q(&QueryMsg::Config {});
+    assert_eq!(c.admin, human2);
+    assert!(pending(&s).is_none());
+    assert_eq!(s.exec(&human2, &ExecuteMsg::AcceptAdmin {}, &[]).unwrap_err(), ContractError::Unauthorized);
+
+    // the powers moved with it
+    let cfg = ExecuteMsg::UpdateConfig { attestor_pubkey: None, bind_ttl_max_secs: Some(DAY), max_agents_per_principal: None };
+    assert_eq!(s.exec(&admin, &cfg, &[]).unwrap_err(), ContractError::Unauthorized);
+    s.exec(&human2, &cfg, &[]).unwrap();
+}
+
+#[test]
+fn migrate_same_contract_upgrades_in_place() {
+    let mut s = Suite::new();
+    let (admin, human) = (s.admin.clone(), s.human.clone());
+    s.bind(&human, "did:me:alice");
+    let code_id = s.app.store_code(pentos_contract());
+    let contract = s.contract.clone();
+    let res = s.app.migrate_contract(admin, contract, &pentos::msg::MigrateMsg {}, code_id).unwrap();
+    let wasm = res.events.iter().find(|e| e.ty == "wasm").unwrap();
+    assert!(wasm.attributes.iter().any(|a| a.key == "to_version" && a.value == env!("CARGO_PKG_VERSION")));
+    assert!(s.principal(&human).unwrap().bound);
+}
+
+#[test]
+fn migrate_refuses_foreign_state_and_downgrades() {
+    use cosmwasm_std::testing::{mock_dependencies, mock_env};
+    let mut deps = mock_dependencies();
+    cw2::set_contract_version(&mut deps.storage, "crates.io:other", "0.1.0").unwrap();
+    assert!(matches!(migrate(deps.as_mut(), mock_env(), pentos::msg::MigrateMsg {}).unwrap_err(), ContractError::InvalidMigration { .. }));
+
+    cw2::set_contract_version(&mut deps.storage, "crates.io:pentos", "99.0.0").unwrap();
+    assert!(matches!(migrate(deps.as_mut(), mock_env(), pentos::msg::MigrateMsg {}).unwrap_err(), ContractError::InvalidMigration { .. }));
+
+    // from the first deployed version: fine, and recorded
+    cw2::set_contract_version(&mut deps.storage, "crates.io:pentos", "0.1.0").unwrap();
+    migrate(deps.as_mut(), mock_env(), pentos::msg::MigrateMsg {}).unwrap();
+    assert_eq!(cw2::get_contract_version(&deps.storage).unwrap().version, env!("CARGO_PKG_VERSION"));
+    // re-running at the same version is fine
+    migrate(deps.as_mut(), mock_env(), pentos::msg::MigrateMsg {}).unwrap();
+
+    // no cw2 info at all: refused
+    let mut empty = mock_dependencies();
+    assert!(migrate(empty.as_mut(), mock_env(), pentos::msg::MigrateMsg {}).is_err());
+}
+
+#[test]
+fn principal_by_did_lowercases_and_misses_cleanly() {
+    let mut s = Suite::new();
+    let human = s.human.clone();
+    let miss: Option<PrincipalView> = s.q(&QueryMsg::PrincipalByDid { did_hash: did_hash("did:me:alice") });
+    assert!(miss.is_none());
+    s.bind(&human, "did:me:alice");
+    let upper: Option<PrincipalView> = s.q(&QueryMsg::PrincipalByDid { did_hash: did_hash("did:me:alice").to_uppercase() });
+    assert_eq!(upper.unwrap().owner, human.to_string());
+    let other: Option<PrincipalView> = s.q(&QueryMsg::PrincipalByDid { did_hash: "garbage".into() });
+    assert!(other.is_none());
+}
+
+#[test]
+fn service_urls_must_be_https_except_on_loopback() {
+    let mut s = Suite::new();
+    let op = s.operator.clone();
+    let reg = |id: &str, url: &str| ExecuteMsg::RegisterService { service_id: id.into(), gateway_pubkey: pubkey_hex(&key(9)), policy_hash: "ab".repeat(32), url: url.into() };
+    let ok = ["https://demo.pentos.xyz", "https://x.io/a?b=c", "http://127.0.0.1", "http://127.0.0.1:3000", "http://localhost:8080/api", "http://localhost"];
+    for (i, url) in ok.iter().enumerate() {
+        s.exec(&op, &reg(&format!("svc-ok-{i}"), url), &[]).unwrap_or_else(|e| panic!("{url}: {e:?}"));
+    }
+    let bad = [
+        "http://demo.pentos.xyz",
+        "http://localhost.evil.com",
+        "http://localhost@evil.com",
+        "http://127.0.0.1.nip.io",
+        "http://127.0.0.1:",
+        "http://127.0.0.1:80x",
+        "https://",
+        "https:///path",
+        "ftp://x.io",
+        "x.io",
+        "https://x.io/a b",
+    ];
+    for (i, url) in bad.iter().enumerate() {
+        assert_eq!(s.exec(&op, &reg(&format!("svc-bad-{i}"), url), &[]).unwrap_err(), ContractError::field("url"), "{url}");
+    }
+    // UpdatePolicy applies the same rule
+    let upd = ExecuteMsg::UpdatePolicy { service_id: "svc-ok-0".into(), policy_hash: "cd".repeat(32), gateway_pubkey: None, url: Some("http://example.com".into()) };
+    assert_eq!(s.exec(&op, &upd, &[]).unwrap_err(), ContractError::field("url"));
+}
+
+// ---------------------------------------------------------------------------
+// 0.3.0: reputation follows the DID, Unbind sticks, re-verification
+// ---------------------------------------------------------------------------
+
+/// A human whose ME ID resolves to two addresses (main + sub-account) cannot
+/// wash a bad reputation by letting the binding lapse and re-binding the DID
+/// from the other address.
+#[test]
+fn reputation_follows_the_did_across_addresses() {
+    let mut s = Suite::new();
+    let (human, human2) = (s.human.clone(), s.human2.clone());
+    s.register_service("ticketdrop-demo");
+    s.verify_service("ticketdrop-demo");
+
+    let msg = s.bind_msg_with(&s.attestor.clone(), &human, "did:me:alice", s.now() + 60);
+    s.exec(&human, &msg, &[]).unwrap();
+    s.register(&human, 0..1, &["api:read"], 0);
+    for _ in 0..6 {
+        let m = s.bind_msg_with(&s.attestor.clone(), &human, "did:me:alice", s.now() + 2 * DAY);
+        s.exec(&human, &m, &[]).unwrap();
+        s.report("ticketdrop-demo", 0);
+        s.advance(DAY);
+    }
+    s.exec(&human, &ExecuteMsg::RevokeAll {}, &[]).unwrap();
+    let before = s.reputation(&human);
+    assert_eq!((before.reports_against, before.revocations, before.score), (6, 1, 0));
+
+    // lapse + grace, then the same DID from the other address
+    s.advance(3 * DAY);
+    let msg = s.bind_msg_with(&s.attestor.clone(), &human2, "did:me:alice", s.now() + 7 * DAY);
+    s.exec(&human2, &msg, &[]).unwrap();
+
+    let after = s.reputation(&human2);
+    assert_eq!(after.reports_against, 6, "reports stay with the DID");
+    assert_eq!(after.revocations, 1, "revocations stay with the DID");
+    assert!(after.tenure_days >= 9, "tenure counts from the DID's first binding");
+    assert_eq!(after.score, 0);
+    let by_did: Option<PrincipalView> = s.q(&QueryMsg::PrincipalByDid { did_hash: did_hash("did:me:alice") });
+    assert_eq!(by_did.unwrap().revocations, 1);
+    // the detached address has no reputation of its own any more
+    let old = s.reputation(&human);
+    assert_eq!((old.bound, old.score), (false, 0));
+}
+
+/// Reports on an agent registered by an address that later lost the DID (key
+/// lost, DID taken over after the grace period) still reach the DID: the agent
+/// remembers it, so moving the DID to a new address cannot launder reputation.
+#[test]
+fn a_report_reaches_the_did_after_the_owner_is_detached() {
+    let mut s = Suite::new();
+    let (human, human2) = (s.human.clone(), s.human2.clone());
+    s.register_service("ticketdrop-demo");
+    s.verify_service("ticketdrop-demo");
+    s.bind(&human, "did:me:alice"); // 7 day attestation
+    s.register(&human, 0..1, &["api:read"], 0);
+    s.advance(8 * DAY + 60); // lapsed, and past the 1 day grace
+    let msg = s.bind_msg_with(&s.attestor.clone(), &human2, "did:me:alice", s.now() + DAY);
+    s.exec(&human2, &msg, &[]).unwrap();
+    let res = s.report("ticketdrop-demo", 0);
+    assert!(res.events.iter().any(|e| e.attributes.iter().any(|a| a.key == "counted" && a.value == "true")));
+    assert_eq!(s.reputation(&human2).reports_against, 1);
+}
+
+/// An address the admin unbound from a DID (a squatter with a leaked attestor
+/// key) cannot keep striking the DID's real owner through its old agents.
+#[test]
+fn a_squatters_agents_do_not_strike_the_did_after_admin_unbind() {
+    let mut s = Suite::new();
+    let (admin, human, human2) = (s.admin.clone(), s.human.clone(), s.human2.clone());
+    s.register_service("ticketdrop-demo");
+    s.verify_service("ticketdrop-demo");
+    s.bind(&human, "did:me:alice");
+    s.register(&human, 0..1, &["api:read"], 0);
+    s.exec(&admin, &ExecuteMsg::Unbind { did_hash: did_hash("did:me:alice") }, &[]).unwrap();
+    let msg = s.bind_msg_with(&s.attestor.clone(), &human2, "did:me:alice", s.now() + DAY);
+    s.exec(&human2, &msg, &[]).unwrap();
+    let res = s.report("ticketdrop-demo", 0);
+    assert!(res.events.iter().any(|e| e.attributes.iter().any(|a| a.key == "counted" && a.value == "false")));
+    assert_eq!(s.reputation(&human2).reports_against, 0);
+}
+
+/// Letting the attestation lapse does not make revoking a live agent free.
+#[test]
+fn revoking_while_the_attestation_lapsed_still_counts() {
+    let mut s = Suite::new();
+    let human = s.human.clone();
+    s.bind(&human, "did:me:alice"); // 7 days
+    s.register(&human, 0..1, &["api:read"], 0);
+    s.advance(8 * DAY);
+    let pk = pubkey_hex(&agent_key(0));
+    let res = s.exec(&human, &ExecuteMsg::RevokeAgent { agent_pubkey: pk }, &[]).unwrap();
+    assert!(res.events.iter().any(|e| e.attributes.iter().any(|a| a.key == "counted" && a.value == "true")));
+    assert_eq!(s.reputation(&human).revocations, 1);
+}
+
+/// A payment to the contract's own address would strand the coins: refused.
+#[test]
+fn paying_the_contract_itself_is_refused() {
+    let mut s = funded_suite(1, 10_000, 1_000_000);
+    let relayer = s.relayer.clone();
+    let contract = s.contract.clone();
+    let msg = s.pay_msg(0, &contract, 1_000, 1);
+    assert_eq!(s.exec(&relayer, &msg, &[]).unwrap_err(), ContractError::InvalidField { field: "to".into() });
+}
+
+/// The address the admin unbound cannot get the DID back by replaying its
+/// still-valid attestation.
+#[test]
+fn admin_unbind_cannot_be_undone_by_replaying_the_attestation() {
+    let mut s = Suite::new();
+    let (admin, human, human2) = (s.admin.clone(), s.human.clone(), s.human2.clone());
+    let msg = s.bind_msg_with(&s.attestor.clone(), &human, "did:me:alice", s.now() + 7 * DAY);
+    s.exec(&human, &msg, &[]).unwrap();
+    s.exec(&admin, &ExecuteMsg::Unbind { did_hash: did_hash("did:me:alice") }, &[]).unwrap();
+    assert_eq!(s.exec(&human, &msg, &[]).unwrap_err(), ContractError::DidUnbound);
+    let fresh = s.bind_msg_with(&s.attestor.clone(), &human, "did:me:alice", s.now() + DAY);
+    assert_eq!(s.exec(&human, &fresh, &[]).unwrap_err(), ContractError::DidUnbound);
+    // the rightful human binds from their own address
+    let other = s.bind_msg_with(&s.attestor.clone(), &human2, "did:me:alice", s.now() + DAY);
+    s.exec(&human2, &other, &[]).unwrap();
+    assert_eq!(s.principal(&human2).unwrap().did_hash, did_hash("did:me:alice"));
+}
+
+/// A verified service that swaps its gateway key or URL is unverified until
+/// the admin checks it again, so its reports stop counting.
+#[test]
+fn a_new_gateway_key_or_url_needs_reverification() {
+    let mut s = Suite::new();
+    let human = s.human.clone();
+    let op = s.operator.clone();
+    s.bind(&human, "did:me:alice");
+    s.register(&human, 0..1, &["api:read"], 0);
+    s.register_service("ticketdrop-demo");
+    s.verify_service("ticketdrop-demo");
+    let svc = |s: &Suite| -> pentos::state::Service {
+        s.q::<Option<pentos::state::Service>>(&QueryMsg::Service { service_id: "ticketdrop-demo".into() }).unwrap()
+    };
+
+    // a new policy alone keeps the verification
+    let same = ExecuteMsg::UpdatePolicy { service_id: "ticketdrop-demo".into(), policy_hash: "01".repeat(32), gateway_pubkey: Some(pubkey_hex(&key(9))), url: Some("https://demo.pentos.xyz".into()) };
+    s.exec(&op, &same, &[]).unwrap();
+    assert!(svc(&s).verified);
+
+    let new_key = ExecuteMsg::UpdatePolicy { service_id: "ticketdrop-demo".into(), policy_hash: "02".repeat(32), gateway_pubkey: Some(pubkey_hex(&key(7))), url: None };
+    s.exec(&op, &new_key, &[]).unwrap();
+    assert!(!svc(&s).verified);
+    let res = s.report("ticketdrop-demo", 0);
+    assert!(res.events.iter().any(|e| e.attributes.iter().any(|a| a.key == "counted" && a.value == "false")));
+    assert_eq!(s.reputation(&human).reports_against, 0);
+
+    s.verify_service("ticketdrop-demo");
+    let new_url = ExecuteMsg::UpdatePolicy { service_id: "ticketdrop-demo".into(), policy_hash: "03".repeat(32), gateway_pubkey: None, url: Some("https://evil.example".into()) };
+    s.exec(&op, &new_url, &[]).unwrap();
+    assert!(!svc(&s).verified);
+}
+
+/// State from before 0.3.0 has no per-DID record (migrate does not rebuild
+/// them). The kill switch must still work, and the address's history carries.
+#[test]
+fn a_missing_did_record_never_blocks_revoke_all() {
+    let mut s = Suite::new();
+    let human = s.human.clone();
+    s.bind(&human, "did:me:alice");
+    s.register(&human, 0..2, &["api:read"], 0);
+    s.exec(&human, &ExecuteMsg::RevokeAll {}, &[]).unwrap(); // 1 revocation
+    {
+        // cw-multi-test 0.20 keeps contract state under b"wasm" / b"contract_data/<addr>"
+        let ns = [b"contract_data/".as_slice(), s.contract.as_bytes()].concat();
+        let mut st = Prefixed::new(s.app.storage_mut(), &[b"wasm", &ns]);
+        assert!(pentos::state::DID_REP.has(&st, &did_hash("did:me:alice")), "found the record");
+        pentos::state::DID_REP.remove(&mut st, &did_hash("did:me:alice"));
+        assert!(!pentos::state::DID_REP.has(&st, &did_hash("did:me:alice")));
+    }
+    assert_eq!(s.reputation(&human).revocations, 1, "built from the address's facts");
+    s.exec(&human, &ExecuteMsg::RevokeAll {}, &[]).unwrap();
+    assert_eq!(s.reputation(&human).revocations, 2);
+    assert_eq!(s.principal(&human).unwrap().revocations, 2);
+}
+
+/// Length-prefixed multilevel namespace, as cosmwasm's PrefixedStorage builds it.
+struct Prefixed<'a> {
+    inner: &'a mut dyn cosmwasm_std::Storage,
+    prefix: Vec<u8>,
+}
+
+impl<'a> Prefixed<'a> {
+    fn new(inner: &'a mut dyn cosmwasm_std::Storage, levels: &[&[u8]]) -> Self {
+        let mut prefix = Vec::new();
+        for l in levels {
+            prefix.extend_from_slice(&(l.len() as u16).to_be_bytes());
+            prefix.extend_from_slice(l);
+        }
+        Self { inner, prefix }
+    }
+    fn key(&self, k: &[u8]) -> Vec<u8> {
+        [self.prefix.as_slice(), k].concat()
+    }
+}
+
+impl cosmwasm_std::Storage for Prefixed<'_> {
+    fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.inner.get(&self.key(key))
+    }
+    fn range<'b>(
+        &'b self,
+        _start: Option<&[u8]>,
+        _end: Option<&[u8]>,
+        _order: cosmwasm_std::Order,
+    ) -> Box<dyn Iterator<Item = cosmwasm_std::Record> + 'b> {
+        unimplemented!("not needed by these tests")
+    }
+    fn set(&mut self, key: &[u8], value: &[u8]) {
+        let k = self.key(key);
+        self.inner.set(&k, value)
+    }
+    fn remove(&mut self, key: &[u8]) {
+        let k = self.key(key);
+        self.inner.remove(&k)
+    }
 }
