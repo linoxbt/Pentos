@@ -215,6 +215,7 @@ export const CONTRACT_ERRORS = [
   'NonPayable',
   'EmptyBatch',
   'InvalidMigration',
+  'DidUnbound',
 ] as const;
 export type ContractErrorName = (typeof CONTRACT_ERRORS)[number];
 
@@ -226,6 +227,8 @@ export function parseContractError(log: string): ContractErrorName | undefined {
 /** Gateway error codes (spec 11.8). */
 export const GATEWAY_ERRORS = {
   missing_headers: 401,
+  /** the path is not in canonical origin form, so routing could differ from the policy match */
+  non_canonical_path: 400,
   stale_request: 401,
   replayed: 401,
   bad_signature: 401,

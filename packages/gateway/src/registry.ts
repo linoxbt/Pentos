@@ -165,19 +165,39 @@ export class Lru<V> {
   }
 }
 
-/** Counting semaphore: at most `max` chain loads at once, the rest wait their turn. */
+/**
+ * Counting semaphore for chain loads: at most `max` at once and at most
+ * `maxQueue` waiting (more is refused at once), and a load that waited longer
+ * than `queueTimeoutMs` is dropped without running: its caller has given up.
+ */
 class Limiter {
   private active = 0;
-  private readonly waiting: Array<() => void> = [];
-  constructor(private readonly max: number) {}
+  private readonly waiting: Array<{ go: () => void; drop: () => void; at: number }> = [];
+  constructor(
+    private readonly max: number,
+    private readonly maxQueue: number,
+    private readonly queueTimeoutMs: number,
+    private readonly now: () => number,
+  ) {}
   async run<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.active >= this.max) await new Promise<void>((r) => this.waiting.push(r));
+    if (this.active >= this.max) {
+      if (this.waiting.length >= this.maxQueue) throw new RegistryUnavailableError('chain reads saturated');
+      await new Promise<void>((go, reject) =>
+        this.waiting.push({ go, drop: () => reject(new RegistryUnavailableError('chain read waited too long')), at: this.now() }),
+      );
+    }
     this.active++;
     try {
       return await fn();
     } finally {
       this.active--;
-      this.waiting.shift()?.();
+      this.next();
+    }
+  }
+  private next() {
+    for (let w = this.waiting.shift(); w; w = this.waiting.shift()) {
+      if (this.now() - w.at <= this.queueTimeoutMs) return w.go();
+      w.drop();
     }
   }
 }
@@ -215,6 +235,16 @@ export interface RegistryCacheOptions {
   loadTimeoutMs?: number;
   /** chain queries in flight at once, default 32 */
   maxConcurrentLoads?: number;
+  /** chain queries waiting for a slot before more are refused, default 1000 */
+  maxQueuedLoads?: number;
+  /**
+   * Keys never seen on-chain get their own, smaller lane (default 4 at once,
+   * 64 waiting), so a flood of random keys cannot delay reloads of known agents.
+   */
+  maxConcurrentUnknownLoads?: number;
+  maxQueuedUnknownLoads?: number;
+  /** a queued load that waited longer than this is dropped, default 8 s */
+  queueTimeoutMs?: number;
   now?: () => number;
 }
 
@@ -236,6 +266,9 @@ export class RegistryCache {
   private readonly principals: Lru<Entry<PrincipalView | null>>;
   private readonly inflight = new Map<string, { p: Promise<unknown>; gen: number }>();
   private readonly limiter: Limiter;
+  private readonly unknownLimiter: Limiter;
+  /** keys that were found on-chain at least once: they load in the main lane */
+  private readonly known: Lru<true>;
   private readonly ttl: number;
   private readonly grace: number;
   private readonly negTtl: number;
@@ -266,7 +299,10 @@ export class RegistryCache {
     this.reps = new Lru(opts.maxOwners ?? 10_000);
     this.principals = new Lru(opts.maxOwners ?? 10_000);
     this.active = new Lru(opts.maxActive ?? 10_000);
-    this.limiter = new Limiter(opts.maxConcurrentLoads ?? 32);
+    const queueTimeout = opts.queueTimeoutMs ?? 8000;
+    this.limiter = new Limiter(opts.maxConcurrentLoads ?? 32, opts.maxQueuedLoads ?? 1000, queueTimeout, this.now);
+    this.unknownLimiter = new Limiter(opts.maxConcurrentUnknownLoads ?? 4, opts.maxQueuedUnknownLoads ?? 64, queueTimeout, this.now);
+    this.known = new Lru((opts.maxAgents ?? 10_000) * 2);
   }
 
   /** Sizes of the bounded maps (tests, monitoring). */
@@ -316,13 +352,15 @@ export class RegistryCache {
     }
   }
 
-  private call<T>(fn: () => Promise<T>): Promise<T> {
-    return this.limiter.run(() => withTimeout(fn(), this.loadTimeout));
+  private call<T>(fn: () => Promise<T>, lane: Limiter = this.limiter): Promise<T> {
+    return lane.run(() => withTimeout(fn(), this.loadTimeout));
   }
 
   /** Agent plus, when the reader supports it, the principal's attested_until. */
   private async readAgent(pk: string): Promise<CachedAgentView | null> {
-    const v = await this.call(() => this.reader.agent(pk));
+    const lane = this.known.has(pk) ? this.limiter : this.unknownLimiter;
+    const v = await this.call(() => this.reader.agent(pk), lane);
+    if (v) this.known.set(pk, true);
     if (!v || !this.reader.principal) return v;
     const p = await this.principalOf(v.owner);
     return p ? { ...v, attested_until: p.attested_until } : v;
@@ -340,6 +378,7 @@ export class RegistryCache {
   private store(pk: string, value: CachedAgentView | null) {
     const at = this.now();
     if (value) {
+      this.known.set(pk, true);
       this.negative.delete(pk);
       this.agents.set(pk, { value, at });
     } else {

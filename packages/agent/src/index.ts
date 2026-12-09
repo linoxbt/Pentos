@@ -150,7 +150,8 @@ export class PentosAgent {
     let p = this.#discovered.get(origin);
     if (!p) {
       p = (async () => {
-        const res = await this.f(origin + DISCOVERY_PATH, { headers: { accept: 'application/json' } });
+        // no redirects: the discovery document must come from the origin itself
+        const res = await this.f(origin + DISCOVERY_PATH, { headers: { accept: 'application/json' }, redirect: 'manual' });
         if (!res.ok) throw new Error(`discovery failed at ${origin}: HTTP ${res.status}`);
         const d = (await res.json()) as Discovery;
         if (d?.pentos !== '1' || typeof d.service_id !== 'string') {
@@ -191,6 +192,7 @@ export class PentosAgent {
   /**
    * Signed fetch. Hashes the exact bytes it sends. Throws PentosError when the
    * gateway answers with a Pentos error code; other responses are returned as is.
+   * Redirects are returned, not followed, unless init.redirect says otherwise.
    */
   async fetch(url: string | URL, init: PentosFetchInit = {}): Promise<Response> {
     const { serviceId: sid, body, ...rest } = init;
@@ -205,7 +207,9 @@ export class PentosAgent {
     const serviceId = sid ?? (await this.discover(u.origin)).service_id;
     await this.verifyService(serviceId, u.origin);
     for (const [k, v] of Object.entries(this.signRequest({ serviceId, method, url: u, body: bytes }))) headers.set(k, v);
-    const res = await this.f(u, { ...rest, method, headers, body: bytes.length ? (bytes as BodyInit) : undefined });
+    // Redirects are not followed unless the caller asks: following one would send
+    // the signed X-Pentos-* headers to whatever origin the redirect names.
+    const res = await this.f(u, { ...rest, redirect: rest.redirect ?? 'manual', method, headers, body: bytes.length ? (bytes as BodyInit) : undefined });
     await throwIfPentosError(res);
     return res;
   }

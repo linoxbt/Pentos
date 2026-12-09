@@ -99,12 +99,16 @@ export function compileRoutes(policy: Policy): CompiledRoute[] {
   const routes = Object.entries(policy.routes).map(([key, r]) => {
     const [method, pattern] = key.split(' ') as [string, string];
     const wildcard = pattern.endsWith('/*');
-    const segs = (wildcard ? pattern.slice(0, -2) : pattern).split('/').filter(Boolean);
+    const segs = (wildcard ? pattern.slice(0, -2) : pattern).split('/').filter(Boolean).map((s) => (s.startsWith(':') ? s : s.toLowerCase()));
     const exact = !wildcard && !segs.some((s) => s.startsWith(':'));
+    // Static segments match case-insensitively: if the framework routes
+    // /events/VIP to the /events/vip handler (Express does by default), the
+    // policy must charge and scope it as /events/vip too. A case-sensitive
+    // router can then only be stricter than the policy, never looser.
     const match = (path: string) => {
       const parts = path.split('/').filter(Boolean);
       if (wildcard ? parts.length < segs.length : parts.length !== segs.length) return false;
-      return segs.every((s, i) => s.startsWith(':') || s === parts[i]);
+      return segs.every((s, i) => s.startsWith(':') || s === parts[i]!.toLowerCase());
     };
     return { key, method, scope: r.scope, cost: r.cost, match, exact };
   });

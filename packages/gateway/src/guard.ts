@@ -923,8 +923,12 @@ export class PentosGuard {
     // 6. validity, plus local expiry checks: a cached view may be up to the TTL old
     const principal = view.did_hash.slice(0, 8);
     const who = { agent: agentShort, principal };
+    // Hard refusals first, whatever require_bound says: a moved revocation epoch
+    // (RevokeAll, or the DID detached from this owner), no DID, or a past
+    // expiry. Only a lapsed attestation is the soft "unbound".
     let reason = view.valid ? null : (view.reason ?? 'revoked');
-    if (!reason && nowSecs >= view.expiry) reason = 'expired';
+    if ((!reason || reason === 'unbound') && (!view.did_hash || view.epoch !== view.principal_epoch)) reason = 'epoch';
+    if ((!reason || reason === 'unbound') && nowSecs >= view.expiry) reason = 'expired';
     if (!reason && view.attested_until !== undefined && nowSecs >= view.attested_until) reason = 'unbound';
     if (reason) {
       if (reason === 'unbound') {
@@ -935,6 +939,9 @@ export class PentosGuard {
     }
 
     const path = req.url.split('?')[0] || '/';
+    // The policy is matched on this path, but the framework routes on its own
+    // reading of it. Refuse anything two readers could disagree on.
+    if (!isCanonicalPath(path)) return this.fail('non_canonical_path', who);
     const hw = this.policy.per_human.window;
     const hStart = windowStart(nowSecs, hw);
     const resetsAt = hStart + WINDOW_SECS[hw];
@@ -1029,3 +1036,21 @@ export async function createPentosGuard(opts: GuardOptions): Promise<PentosGuard
 }
 
 export type { AgentView };
+
+/** Percent-escapes that routers decode: unreserved characters, '/' and '\\'. */
+const ROUTER_DECODED = /%(?:2[dDeEfF]|3[0-9]|[46][1-9a-fA-F]|[57][0-9aA]|5[cCfF]|7[eE])/;
+
+/**
+ * True for an origin-form path that every router reads the same way: starts with
+ * one '/', no backslash, no dot segments, and no percent-escape that a router
+ * would decode into a different route (letters, digits, '-._~', '/', '\\').
+ * Policy routes are also matched case-insensitively (see compileRoutes), so a
+ * case-insensitive router (Express's default) cannot reach a stricter route
+ * through a differently cased path.
+ */
+export function isCanonicalPath(path: string): boolean {
+  if (!path.startsWith('/') || path.startsWith('//')) return false;
+  if (path.includes('\\')) return false;
+  if (ROUTER_DECODED.test(path)) return false;
+  return !path.split('/').some((seg) => seg === '.' || seg === '..');
+}
