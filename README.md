@@ -4,37 +4,38 @@
 
 Pentos binds AI agents to the verified human who answers for them. Each agent key is registered on ME Hub under one ME ID, and every service that runs the Pentos gateway counts usage, spending and accountability per human, not per agent. One person with 50 agents gets one shared quota, one shared spending cap and one kill switch.
 
-Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), on ME Hub testnet `mechain_400-1`. Full spec: [`docs/Pentos_Build_Spec.pdf`](docs/Pentos_Build_Spec.pdf).
+Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), for ME Hub testnet `mechain_400-1`. Nothing has run on the ME testnet yet: ME has not published a testnet RPC endpoint, so every run below is on a local CosmWasm devnet (wasmd with ME Hub settings), and the live ME ID lookup is untested against a real chain. Full spec: [`docs/Pentos_Build_Spec.pdf`](docs/Pentos_Build_Spec.pdf).
 
 ## Status
 
 | Milestone | State |
 |---|---|
-| M0 Setup: monorepo, toolchain, hello contract | Done on the local devnet (wasmvm 1.4). ME testnet pending RPC endpoint + funded deployer |
-| M1 Contract core | Done: T1 to T12 + extras pass; deployed and smoke-tested on the local devnet |
-| M2 Attestor + console Bind/Agents | Attestor done (unit + devnet e2e bind). Console Bind/Agents done (devnet smoke in Chromium) |
+| M0 Setup: monorepo, toolchain, hello contract | Done on the local devnet (wasmvm 1.4). Not run on the ME testnet: no RPC endpoint from ME yet, no funded deployer |
+| M1 Contract core | Done: contract 0.2.0 (T1 to T12, extras and the audit fixes) passes its tests; deployed and smoke-tested on the local devnet |
+| M2 Attestor + console Bind/Agents | Attestor done (unit tests + devnet e2e bind with the DID stub; the ME Hub DID lookup has not been tried against a real chain). Console Bind/Agents done (devnet smoke in Chromium) |
 | M3 Gateway, SDK, TicketDrop A/B, swarm | Done: gateway + agent SDK (unit, real-Redis atomicity, adapters), TicketDrop Mode A sweeps 20, Mode B sells exactly 2 and refuses 48 with `human_quota_exhausted` (devnet e2e x3) |
 | M4 Vault/PaySigned in relayer + Allowance | Relayer + SDK `pay()` done (unit + devnet: 50 concurrent pays, exactly 10 land). Allowance screen done |
-| M5 Receipts, reports, kill switch, MCP | Kill switch (websocket, ~0.1-0.5 s from broadcast on the devnet), receipts + proofs, reports, MCP server (stdio + Streamable HTTP), console Usage (in-browser proof check) and Kill screens done |
-| M6 /live + README run records | `/live` done; devnet run records below; deployed as one Netlify site. Testnet records and the video wait on ME Hub endpoints ([docs/RUNBOOK.md](docs/RUNBOOK.md)) |
+| M5 Receipts, reports, kill switch, MCP | Kill switch (websocket; on the devnet the first agent is refused 0.34 to 0.81 s after the broadcast, see Run records), receipts + proofs, reports, MCP server (stdio + Streamable HTTP), console Usage (in-browser proof check) and Kill screens done |
+| M6 /live + README run records | `/live` done (with a replay of a recorded run); devnet run records below; deployed as one Netlify site with no chain, attestor, relayer or Redis connected. Testnet records and the video wait on ME Hub endpoints ([docs/RUNBOOK.md](docs/RUNBOOK.md)) |
 
 ## Repository layout
 
-```
-contracts/pentos/     CosmWasm contract (Rust): principals, agents, vault, services, receipts, reports
-contracts/hello/      M0 smoke-test counter contract
-packages/shared/      Canonical payloads + signing (TS), chain config, contract types, golden vectors
-packages/agent/       @pentos/agent SDK: keys, signed fetch, discover, status, quota
-packages/gateway/     @pentos/gateway: pipeline, policy hash, atomic Lua quota, Express/Fastify/Next adapters
-packages/mcp/         @pentos/mcp server (stdio + Streamable HTTP)
-services/attestor/    ME ID attestor (Fastify)
-services/relayer/     PaySigned relayer (Fastify): simulate, ordered broadcast, parsed contract errors
-apps/demo/            The web app (one Next.js app, one URL): landing page at /, console at /console,
-                      TicketDrop at /ticketdrop + /live and its gateway routes; swarm runner, devnet e2e
-scripts/              keygen.ts, deploy.ts, register-service.ts, devnet.sh
-deployments/          devnet.json / testnet.json (deploy.ts), devnet-runs.json (demo e2e)
-docs/                 Build spec, PHASES, DEVNET, RUNBOOK, SUBMISSION, ERRORS
-```
+| Path | What it is |
+|---|---|
+| `contracts/pentos/` | The CosmWasm contract (Rust, crate 0.2.0): principals, agents, vault, services, receipts, reports |
+| `contracts/hello/` | M0 smoke-test counter contract |
+| `packages/shared/` | `@pentos/shared`: canonical signing payloads (bind, pay, request, agent registration), chain config, contract types, golden vectors shared with Rust |
+| `packages/agent/` | `@pentos/agent` SDK: keys, signed fetch, discover, status, quota, `pay()` through the relayer |
+| `packages/gateway/` | `@pentos/gateway`: request pipeline, policy hash, atomic Lua quota, registry cache and websocket watcher, receipts, reports, Express/Fastify/Next adapters |
+| `packages/mcp/` | `@pentos/mcp`: MCP server (stdio + Streamable HTTP), bundled to `dist/stdio.js` and `dist/serve-http.js` |
+| `services/attestor/` | ME ID attestor (Fastify), plus `scripts/probe-meid.ts` to inspect the DID module |
+| `services/relayer/` | PaySigned relayer (Fastify): simulate, ordered broadcast, gas budgets, parsed contract errors |
+| `apps/demo/` | The web app (one Next.js app, one URL): landing page `/`, console `/console`, TicketDrop `/ticketdrop` + `/live` and its gateway routes; swarm runner and demo e2e in `scripts/` |
+| `scripts/` | `keygen.ts`, `deploy.ts`, `register-service.ts`, `chain-smoke.ts`, `devnet.sh` |
+| `deployments/` | `devnet-runs.json` (demo e2e, tracked); `devnet.json` / `testnet.json` written by `deploy.ts` |
+| `docs/` | Build spec, PHASES, DEVNET, RUNBOOK, SUBMISSION, ERRORS |
+| `schema/` | JSON schemas from `pnpm schema` (generated, gitignored) |
+| `.github/workflows/ci.yml` | CI: lint, typecheck, TS tests, web build; clippy, cargo test, wasm build and `cosmwasm-check` |
 
 ## Prerequisites
 
@@ -46,13 +47,19 @@ docs/                 Build spec, PHASES, DEVNET, RUNBOOK, SUBMISSION, ERRORS
 ## Quickstart
 
 ```bash
-pnpm install
-pnpm test                # vitest (shared) + cargo test (contracts)
+pnpm install             # also bundles the MCP server into packages/mcp/dist
+pnpm test                # pnpm test:ts (vitest in every package) + cargo test (contracts)
+pnpm lint                # ESLint (flat config, eslint.config.js)
+pnpm typecheck           # tsc for scripts/ and every package
 pnpm build:contract      # optimizer -> artifacts/pentos.wasm, artifacts/hello.wasm
 pnpm check:contract      # wasmvm 1.4 capability check
 ```
 
+CI (`.github/workflows/ci.yml`) runs lint, typecheck, `pnpm test:ts` and the web build, and in a second job clippy, `cargo test`, the raw wasm build and `cosmwasm-check`. Every variable the code reads is listed in `.env.example`.
+
 ### M0 smoke test on ME Hub (do this before deploying pentos)
+
+Not done yet: it needs ME's testnet RPC endpoint.
 
 1. `cp .env.example .env`, then set `PENTOS_RPC` and `DEPLOYER_MNEMONIC` (fund the deployer from the faucet).
 2. `pnpm build:contract`
@@ -67,30 +74,31 @@ pnpm chain:hello --wasm target/wasm32-unknown-unknown/release/hello.wasm
 
 ### Deploy pentos (M1)
 
-1. `pnpm keygen` for the attestor key. Put `ATTESTOR_PRIVATE_KEY` in `.env` (and later only in Railway).
-2. `pnpm chain:deploy`: uploads `artifacts/pentos.wasm`, instantiates with `epoch_secs 600`, `bind_ttl_max_secs 604800`, `max_agents_per_principal 100`, then writes `deployments/testnet.json` and `PENTOS_CONTRACT` / `PENTOS_CODE_ID` into `.env`.
+1. `pnpm keygen` prints a new attestor key. Put its `private_key_hex` in `.env` as `ATTESTOR_PRIVATE_KEY` (and later only in Railway), or only its `pubkey_hex` as `ATTESTOR_PUBKEY_HEX`.
+2. `pnpm chain:deploy`: uploads `artifacts/pentos.wasm` (or the raw build), instantiates with `epoch_secs` from `PENTOS_EPOCH_SECS` (default 600; fixed for the contract's life), `bind_ttl_max_secs 604800`, `max_agents_per_principal 100`, then writes `deployments/testnet.json` and `PENTOS_CONTRACT` / `PENTOS_CODE_ID` / `PENTOS_EPOCH_SECS` into `.env`.
 
-Generate JSON schemas with `pnpm schema` (written to `schema/`).
+Generate JSON schemas with `pnpm schema` (written to `schema/`, gitignored).
 
 ## Contract
 
-All of spec section 8: 17 execute messages, 10 queries, `wasm-*` events per 8.7, error names per 8.8, reputation per 8.9.
+All of spec section 8 plus the audit fixes (crate 0.2.0): 21 execute messages, 12 queries, `wasm-*` events per 8.7, error names per 8.8, reputation per 8.9. The messages added to the spec are `Unbind` (admin), `ProposeAdmin` / `AcceptAdmin` (two-step admin transfer) and `VerifyService` (admin); the queries added are `AgentSpend` and `PendingAdmin`. Every error is listed in [docs/ERRORS.md](docs/ERRORS.md).
 
-**Signing.** Every signature is secp256k1 over `sha256(utf8(payload))`, 64-byte compact low-S, hex. The payloads are domain-separated and carry the chain ID and contract address:
+**Signing.** Every signature is secp256k1 over `sha256(utf8(payload))`, 64-byte compact, hex. The contract rejects high-S signatures (s > n/2). The payloads are domain-separated and carry the chain ID and contract address where they are verified on-chain:
 
 ```
-bind:    pentos/bind/v1|{chain_id}|{contract}|{owner}|{did_hash}|{expiry}
-pay:     pentos/pay/v1|{chain_id}|{contract}|{agent_pubkey}|{to}|{amount}|{nonce}|{expiry}
-request: pentos/req/v1|{service_id}|{METHOD}|{path_and_query}|{sha256(body)}|{ts}|{nonce}
-did:     did_hash = sha256("pentos/did/v1|" + did)
-leaf:    sha256("pentos/leaf/v1|" + did_hash + "|" + units)
+bind:     pentos/bind/v1|{chain_id}|{contract}|{owner}|{did_hash}|{expiry}
+pay:      pentos/pay/v1|{chain_id}|{contract}|{agent_pubkey}|{to}|{amount}|{nonce}|{expiry}
+register: pentos/reg/v1|{chain_id}|{contract}|{owner}|{agent_pubkey}
+request:  pentos/req/v1|{service_id}|{METHOD}|{path_and_query}|{sha256(body)}|{ts}|{nonce}
+did:      did_hash = sha256("pentos/did/v1|" + did)
+leaf:     sha256("pentos/leaf/v1|" + did_hash + "|" + units)
 ```
 
-Builders live in `packages/shared/src/payloads.ts` (TS) and `contracts/pentos/src/sig.rs` (Rust). `packages/shared/test/golden.json` is checked by both test suites, including byte-identical RFC 6979 signatures. Regenerate it only for an intentional format change: `pnpm golden`.
+`register` is signed by each agent key itself and sent as `NewAgent.sig` in `RegisterAgents`, so nobody can register (and squat) a public key they do not hold; `signedNewAgent` in `packages/shared/src/register.ts` builds it. Builders live in `packages/shared/src/payloads.ts` and `register.ts` (TS) and `contracts/pentos/src/sig.rs` (Rust). `packages/shared/test/golden.json` is checked by both test suites, including byte-identical RFC 6979 signatures. Regenerate it only for an intentional format change: `pnpm golden`.
 
 ### Local devnet
 
-See [docs/DEVNET.md](docs/DEVNET.md): a local `wasmd` v0.43 (wasmvm 1.4) chain with prefix `me`, used for every end-to-end test until the ME testnet endpoints are confirmed. The build plan is in [docs/PHASES.md](docs/PHASES.md).
+See [docs/DEVNET.md](docs/DEVNET.md): a local CosmWasm devnet (wasmd with ME Hub settings: `wasmd` v0.43, wasmvm 1.4, prefix `me`, denom `umec`), used for every end-to-end test until ME publishes the testnet endpoints. It deploys with 30 s receipt epochs. The build plan is in [docs/PHASES.md](docs/PHASES.md).
 
 ## Gateway and agent SDK
 
