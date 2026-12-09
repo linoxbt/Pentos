@@ -1,12 +1,21 @@
 # Testnet runbook (zero to live)
 
-Spec section 20, adapted to the scripts in this repository. Every step has been rehearsed on the local
-devnet ([DEVNET.md](DEVNET.md)); on ME Hub only the endpoints, keys and the DID source change.
+Spec section 20, adapted to the scripts in this repository. None of this has run on the ME testnet yet: ME has not
+published a testnet RPC endpoint, and the live ME ID path (attestor against the ME Hub DID module) is untested against
+a real chain. Every step has been rehearsed on the local CosmWasm devnet (wasmd with ME Hub settings,
+[DEVNET.md](DEVNET.md)); on ME Hub only the endpoints, keys and the DID source change.
 
 ## 0. Before you start
 
 Confirm in the ME Discord (spec 26): the public RPC and websocket endpoints, the explorer tx URL, MEC
-decimals (6 assumed), and whether the DID module has a REST query the attestor can call.
+decimals (6 assumed), and whether the DID module has a REST query the attestor can call. Once there is a REST
+endpoint, check the DID module's answers for a real ME Pass address before anything else:
+
+```bash
+pnpm --filter @pentos/attestor probe:meid me1... --rest https://<lcd>
+```
+
+It prints the raw responses, the parsed result and the attestor's decision. Read-only; it signs nothing.
 
 ## 1. Accounts and wallets
 
@@ -30,7 +39,7 @@ Docker is needed for the optimizer image (`cosmwasm/optimizer:0.17.0`).
 ## 3. Day-1 smoke test
 
 ```bash
-cp .env.example .env          # set PENTOS_RPC, PENTOS_WS, PENTOS_EXPLORER_TX_URL, DEPLOYER_MNEMONIC
+cp .env.example .env          # set PENTOS_RPC, PENTOS_WS, PENTOS_REST, PENTOS_EXPLORER_TX_URL, DEPLOYER_MNEMONIC
 pnpm build:contract           # artifacts/hello.wasm, artifacts/pentos.wasm
 pnpm check:contract
 pnpm chain:hello              # upload, instantiate, increment once, check the count
@@ -43,22 +52,29 @@ If the Hub rejects the optimizer output, use the raw 1.78 build: `pnpm build:was
 
 ```bash
 cargo test -p pentos
-pnpm keygen                   # ATTESTOR_PRIVATE_KEY + ATTESTOR_PUBKEY_HEX -> .env
-pnpm chain:deploy             # writes PENTOS_CONTRACT, PENTOS_CODE_ID to .env and deployments/testnet.json
+pnpm keygen                   # prints a key: put private_key_hex in .env as ATTESTOR_PRIVATE_KEY
+                              # (or only pubkey_hex as ATTESTOR_PUBKEY_HEX)
+pnpm chain:deploy             # writes PENTOS_CONTRACT, PENTOS_CODE_ID, PENTOS_EPOCH_SECS to .env and deployments/testnet.json
 ```
 
-The instantiate config is `epoch_secs 600`, `bind_ttl_max_secs 604800`, `max_agents_per_principal 100`.
+The instantiate config is `epoch_secs` from `PENTOS_EPOCH_SECS` (default 600; it is fixed for the contract's life,
+so choose it before deploying), `bind_ttl_max_secs 604800`, `max_agents_per_principal 100`. The admin is
+`ADMIN_ADDRESS`, or the deployer when that is empty; a later admin change is `ProposeAdmin` + `AcceptAdmin`.
 
 ## 5. Services (Railway)
 
+Every variable below is in `.env.example` with its default.
+
 | Service | Start | Variables |
 |---|---|---|
-| attestor | `pnpm --filter @pentos/attestor start` | `ATTESTOR_PRIVATE_KEY`, `PENTOS_CHAIN_ID`, `PENTOS_CONTRACT`, `PENTOS_REST`, `PENTOS_DID_SOURCE` (never `stub` on ME Hub), `ATTESTOR_TTL_SECS`, `ATTESTOR_CORS_ORIGINS`, `ATTESTOR_RATE_IP`, `ATTESTOR_RATE_ADDRESS` |
-| relayer | `pnpm --filter @pentos/relayer start` | `RELAYER_MNEMONIC`, `PENTOS_RPC`, `PENTOS_CHAIN_ID`, `PENTOS_CONTRACT`, `PENTOS_GAS_PRICE`, `RELAYER_CORS_ORIGINS`, `RELAYER_RATE_IP`, `RELAYER_MAX_QUEUED_PER_AGENT`, `RELAYER_TX_TIMEOUT_MS` |
-| mcp (optional) | `pnpm --filter @pentos/mcp start:http` | `PENTOS_AGENT_KEY`, `PENTOS_RPC`, `PENTOS_CONTRACT`, `PENTOS_CHAIN_ID`, `PENTOS_RELAYER_URL`, `PENTOS_ALLOWED_HOSTS`, `PENTOS_MCP_TOKEN` |
+| attestor | `pnpm --filter @pentos/attestor start` | `ATTESTOR_PRIVATE_KEY`, `PENTOS_CHAIN_ID`, `PENTOS_CONTRACT`, `PENTOS_REST`, `PENTOS_PREFIX`, `PENTOS_DID_SOURCE=rest` (the stub refuses `mechain_*` chain IDs), `ATTESTOR_ALLOWED_DID_STATUSES`, `ATTESTOR_MIN_KYC_LEVEL`, `ATTESTOR_SUBACCOUNT_LOOKUP`, `ATTESTOR_TTL_SECS`, `ATTESTOR_CORS_ORIGINS` (required with `NODE_ENV=production`), `ATTESTOR_RATE_IP`, `ATTESTOR_RATE_ADDRESS`, `ATTESTOR_TRUST_PROXY` (proxy hop count), `HOST`, `PORT` (8787), `LOG_LEVEL` |
+| relayer | `pnpm --filter @pentos/relayer start` | `RELAYER_MNEMONIC`, `PENTOS_RPC`, `PENTOS_CHAIN_ID`, `PENTOS_CONTRACT`, `PENTOS_PREFIX`, `PENTOS_DENOM`, `PENTOS_MEC_DECIMALS`, `PENTOS_GAS_PRICE`, `RELAYER_GAS_MULTIPLIER`, `RELAYER_CORS_ORIGINS` (required with `NODE_ENV=production`), `RELAYER_TRUST_PROXY`, `RELAYER_RATE_IP`, `RELAYER_MAX_QUEUED_PER_AGENT`, `RELAYER_TX_TIMEOUT_MS`, `RELAYER_RPC_TIMEOUT_MS`, `RELAYER_MIN_AMOUNT`, `RELAYER_ALLOW_SELF_PAY`, `RELAYER_BUDGET_WINDOW_SECS`, `RELAYER_PRINCIPAL_MAX_TXS`, `RELAYER_PRINCIPAL_MAX_GAS`, `RELAYER_AGENT_MAX_TXS`, `RELAYER_AGENT_MAX_GAS`, `RELAYER_BALANCE_CHECK_MS`, `HOST`, `PORT` (8788) |
+| mcp (optional) | `node packages/mcp/dist/serve-http.js` (or `pnpm --filter @pentos/mcp start:http`) | `PENTOS_AGENT_KEY`, `PENTOS_RPC`, `PENTOS_CONTRACT`, `PENTOS_CHAIN_ID`, `PENTOS_RELAYER_URL`, `PENTOS_ALLOWED_HOSTS`, `PENTOS_MCP_TOKEN`, `PENTOS_MCP_PUBLIC_HOSTS` (the public host name behind the proxy), `PENTOS_VERIFY_SERVICE`, `HOST`, `PORT` (8790) |
 
-Fund the relayer (5 MEC+). `GET /v1/status` on the relayer shows its address and balance. The relayer
-creates its simulator account (HD index 1) with 1 umec at boot.
+Fund the relayer (5 MEC+). `GET /v1/status` on the relayer shows its address, balance, queue, limits and counters.
+The relayer creates its simulator account (HD index 1) with 1 umec at boot, and logs an error below 1 MEC and a
+warning below 5 MEC. Its default gas budgets (per human: 200 txs and 60M gas per hour; per agent: 60 txs and 18M gas)
+leave room for the 50-agent demo and a few retakes.
 
 ## 6. Register the demo service
 
@@ -67,23 +83,32 @@ pnpm service:register --policy apps/demo/policy.json --url https://<demo-host>
 ```
 
 This hashes `policy.json`, sends `RegisterService` from the operator (or `UpdatePolicy` when the hash or
-URL changed), and prints the service id and policy hash. The admin then marks it verified so reports
-count toward reputation: add `--verify` when the admin key is in `.env` (`DEPLOYER_MNEMONIC` / admin).
+URL changed), and prints the service id and policy hash. The URL must be `https://` (the contract accepts `http://`
+only for `localhost` / `127.0.0.1`), and agents refuse to sign for a service whose registered URL has a different
+origin from the one they call. The admin then marks it verified so reports count toward reputation: add `--verify`
+when the admin key is in `.env` as `DEPLOYER_MNEMONIC`.
 
 ## 7. The web app (Netlify)
 
 `apps/demo` is the one app people open: landing page `/`, console `/console`, TicketDrop `/ticketdrop`
-and `/live`, plus TicketDrop's gateway routes. One site, one URL.
+and `/live`, plus TicketDrop's gateway routes. One site, one URL. It is deployed today at
+https://pentos-app.netlify.app with none of the variables below set (no chain, attestor, relayer or Redis):
+`/.well-known/pentos.json` answers 200 with the policy, `/pentos/v1/*` answers `503 not_configured`, the TicketDrop
+routes answer `503 demo_not_configured`, and `/live` can replay a recorded devnet run.
 
 Server variables (Netlify site settings → Environment variables): `PENTOS_CHAIN_ID`, `PENTOS_RPC`,
-`PENTOS_WS`, `PENTOS_CONTRACT`, `PENTOS_EXPLORER_TX_URL`, `OPERATOR_MNEMONIC` (signs receipts and
-reports), `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (needed in production: the in-memory store
-is per function instance), `DEMO_ADMIN_TOKEN`, `PENTOS_EPOCH_SECS=600`. Leave `DEMO_MODE` unset (Mode B)
-once the chain is configured.
+`PENTOS_WS`, `PENTOS_REST`, `PENTOS_CONTRACT`, `PENTOS_GAS_PRICE`, `PENTOS_PREFIX`, `PENTOS_EXPLORER_TX_URL`,
+`OPERATOR_MNEMONIC` (signs receipts and reports), `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (or
+`REDIS_URL`), `DEMO_ADMIN_TOKEN`, `PENTOS_EPOCH_SECS` (must equal the contract's `epoch_secs`, else the gateway
+refuses to boot), and optionally `DEMO_DOCS_URL`, `DEMO_AUTO_RECEIPTS`, `PENTOS_LOG_LEVEL`. A shared store is
+required: without Upstash or `REDIS_URL`, Netlify answers `503 demo_not_configured` on the demo routes, and
+`DEMO_ALLOW_MEMORY_STORE=1` must never be set there (each function instance would have its own memory). Leave
+`DEMO_MODE` unset (Mode B) once the chain is configured.
 
 Console variables are baked in at build time: the `NEXT_PUBLIC_PENTOS_*` values in
 `apps/demo/.env.console.example`, with `NEXT_PUBLIC_PENTOS_DEV_SIGNER=0`. Leave
-`NEXT_PUBLIC_PENTOS_SERVICES` empty to use this same origin.
+`NEXT_PUBLIC_PENTOS_SERVICES` empty to use this same origin. The Content-Security-Policy's `connect-src` is built
+from those values too; add any other origin the browser must reach to `PENTOS_CSP_CONNECT_EXTRA`.
 
 Deploy from the repo root with the Netlify CLI (the Next.js runtime builds the server function):
 
@@ -93,13 +118,16 @@ netlify build --offline --filter @pentos/demo
 netlify deploy --no-build --prod --filter @pentos/demo --dir "$PWD/apps/demo/.netlify/static"
 ```
 
-The demo refuses to boot if the on-chain policy hash differs from `policy.json` (re-run step 6 after
-any policy change).
+The gateway refuses to serve if the on-chain policy hash differs from `policy.json`: the Pentos routes answer
+`503 gateway_unavailable` while the boot check fails, and `503 registry_unavailable` if the hash changes on-chain
+later. Re-run step 6 after any policy change.
 
 ## 8. Smoke test end to end
 
-1. On the phone (ME Pass browser), open the console: **Bind**, then **Agents** → register 50 → download
-   `agents.json` into `apps/demo/agents.json`. (Or let the swarm register them from `HUMAN_MNEMONIC`.)
+1. On the phone (ME Pass browser), open the console: **Bind**, then **Agents** → "TicketDrop demo preset" (50
+   agents). The keys are shown before anything is sent: download `agents.json`, tick "I saved the keys", then
+   register. Save the file as `apps/demo/agents.json`. (Or let the swarm register them with `--register` and
+   `HUMAN_MNEMONIC`, which keeps the human's mnemonic in a plaintext env file.)
 2. **Allowance**: deposit 1 MEC. (The pay scene sets the cap itself.)
 3. Open `https://<demo-host>/live` on the big screen. Then, from `apps/demo`, with `DEMO_URL` and
    `DEMO_ADMIN_TOKEN` set:
@@ -107,9 +135,9 @@ any policy change).
 ```bash
 pnpm swarm --agents 50 --mode A        # 20 tickets swept by 50 API keys
 pnpm swarm --agents 50 --mode B        # 2 sold, 48 x human_quota_exhausted; the teammate still buys 2
-pnpm swarm --agents 50 --pay 10000     # 10 of 50 pays land against a 0.1 MEC cap
+pnpm swarm --agents 50 --pay 10000     # 10 of 50 pays land against a 0.1 MEC cap (needs HUMAN_MNEMONIC)
 pnpm swarm --scrape                    # 3 x scope_denied -> Report -> reputation drops 100
-pnpm swarm --kill                      # or press the Kill button on the phone; /live times it
+pnpm swarm --kill                      # without HUMAN_MNEMONIC: press "Stop all agents" on the phone; /live times it
 ```
 
 4. Check the receipt for the epoch on the explorer, and **Usage** → "check mine" on the phone.
@@ -118,10 +146,15 @@ Each `swarm` mode resets tickets and quota keys first, so same-day reruns give t
 
 ## 9. Run records
 
-`pnpm --filter @pentos/demo e2e` runs the whole script three times against whatever `PENTOS_ENV_FILE`
-points at, asserts every number, and writes `deployments/<chain>-runs.json` with one tx hash per message
-type. Copy the code ID, contract address and tx hashes for bind, register, pay, revoke_all, receipt and
-report into the README's **Run records** table.
+`pnpm --filter @pentos/demo e2e` runs the whole script three times against the env file `PENTOS_ENV_FILE`
+points at (default `.env.devnet`), asserts every number, and writes `deployments/<chain>-runs.json` (for
+`mechain_400-1`: `deployments/mechain-400-1-runs.json`) with one tx hash per message type. Copy the code ID,
+contract address and tx hashes for bind, register, pay, revoke_all, receipt and report into the README's
+**Run records** table.
 
-On ME Hub the e2e needs a reachable attestor (`PENTOS_ATTESTOR_URL`) and humans with real ME IDs; on the
-devnet it signs local attestations with `ATTESTOR_PRIVATE_KEY`.
+The e2e starts its own relayer from `RELAYER_MNEMONIC`. On ME Hub it needs two humans that already have real
+ME IDs: `HUMAN_MNEMONIC` and `HUMAN2_MNEMONIC` (it stops without them on `mechain_*` chain IDs). It binds them through
+the attestor (`PENTOS_ATTESTOR_URL`) only if they are not bound. A counted report costs a reused human 100
+reputation for good, so only run 1 files the report, and before run 1 the script checks that the human's
+reputation covers all runs (`min_reputation` + 100 + 20 per kill switch). On the devnet it signs local attestations
+with `ATTESTOR_PRIVATE_KEY`.
