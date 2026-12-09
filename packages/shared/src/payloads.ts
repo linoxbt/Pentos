@@ -60,6 +60,9 @@ export function bindPayload(p: BindFields): string {
   ]);
 }
 
+/** Canonical unsigned decimal, as Rust's Uint128::to_string() prints it. */
+export const CANONICAL_UINT = /^(0|[1-9][0-9]*)$/;
+
 export interface PayFields {
   chainId: string;
   contract: string;
@@ -74,7 +77,11 @@ export interface PayFields {
 /** pentos/pay/v1|{chain_id}|{contract_addr}|{agent_pubkey_hex}|{to_addr}|{amount_umec}|{nonce}|{expiry_unix} */
 export function payPayload(p: PayFields): string {
   const amount = typeof p.amount === 'bigint' ? p.amount.toString() : p.amount;
-  if (!/^[0-9]+$/.test(amount)) throw new RangeError(`amount must be a base-unit integer, got ${amount}`);
+  // The contract rebuilds the payload with Uint128::to_string(), so only the
+  // canonical decimal form (no sign, no leading zeros) can ever verify.
+  if (typeof amount !== 'string' || !CANONICAL_UINT.test(amount)) {
+    throw new RangeError(`amount must be a canonical base-unit integer (no sign or leading zeros), got ${amount}`);
+  }
   return join([
     DOMAIN.pay,
     f('chainId', p.chainId),
@@ -90,12 +97,27 @@ export function payPayload(p: PayFields): string {
 export interface RequestFields {
   serviceId: string;
   method: string;
-  /** path plus query string exactly as sent, e.g. "/tickets?x=1" */
+  /**
+   * Path plus query string exactly as sent, e.g. "/tickets?x=1". See
+   * canonicalPathAndQuery for the one normalisation applied.
+   */
   pathAndQuery: string;
   /** hex(sha256(raw body bytes)); use bodyHashHex() */
   bodySha256Hex: string;
   ts: number;
   nonceHex: string;
+}
+
+/**
+ * Canonical path rule for signed requests: the request-target exactly as sent
+ * (no percent-decoding, no dot-segment removal, query order kept), except that
+ * an empty query is dropped: "/a?" signs as "/a". WHATWG URL (the SDK) reports
+ * an empty search as '' while servers that keep the raw target (Express
+ * originalUrl) keep the bare '?', so both sides must normalise it away.
+ */
+export function canonicalPathAndQuery(pathAndQuery: string): string {
+  const q = pathAndQuery.indexOf('?');
+  return q !== -1 && q === pathAndQuery.length - 1 ? pathAndQuery.slice(0, -1) : pathAndQuery;
 }
 
 /** pentos/req/v1|{service_id}|{METHOD}|{path_and_query}|{sha256(body)_hex}|{ts_unix}|{nonce_hex} */
@@ -104,7 +126,7 @@ export function requestPayload(p: RequestFields): string {
     DOMAIN.req,
     f('serviceId', p.serviceId),
     f('method', p.method.toUpperCase()),
-    f('pathAndQuery', p.pathAndQuery),
+    f('pathAndQuery', canonicalPathAndQuery(p.pathAndQuery)),
     f('bodySha256Hex', p.bodySha256Hex),
     f('ts', p.ts),
     f('nonceHex', p.nonceHex),

@@ -7,9 +7,12 @@
  */
 
 /**
- * Spec 11.4, extended to also return the agent counter.
- * KEYS[1]=human key, KEYS[2]=agent key
+ * Spec 11.4, extended to also return the agent counter and (optionally) to
+ * account usage for receipts in the same atomic step, so a request can never be
+ * charged quota without being counted in the epoch's usage hash, or vice versa.
+ * KEYS[1]=human key, KEYS[2]=agent key, KEYS[3]=usage hash (optional)
  * ARGV[1]=cost, ARGV[2]=human_limit, ARGV[3]=agent_limit (0 = off), ARGV[4]=ttl_seconds
+ * ARGV[5]=usage field (did_hash), ARGV[6]=usage ttl_seconds (only with KEYS[3])
  */
 export const QUOTA_LUA = `
 local cost = tonumber(ARGV[1])
@@ -20,8 +23,37 @@ if tonumber(ARGV[3]) > 0 and a + cost > tonumber(ARGV[3]) then return {0, 'agent
 if cost > 0 then
   redis.call('INCRBY', KEYS[1], cost); redis.call('EXPIRE', KEYS[1], tonumber(ARGV[4]))
   redis.call('INCRBY', KEYS[2], cost); redis.call('EXPIRE', KEYS[2], tonumber(ARGV[4]))
+  if #KEYS >= 3 then
+    redis.call('HINCRBY', KEYS[3], ARGV[5], cost); redis.call('EXPIRE', KEYS[3], tonumber(ARGV[6]))
+  end
 end
 return {1, 'ok', h + cost, a + cost}
+`.trim();
+
+/**
+ * Undo one admitted consume() (the handler failed with a 5xx). Counters never
+ * go below 0; the usage field is only touched when KEYS[3] is given.
+ * KEYS[1]=human key, KEYS[2]=agent key, KEYS[3]=usage hash (optional)
+ * ARGV[1]=cost, ARGV[2]=usage field
+ */
+export const REFUND_LUA = `
+local cost = tonumber(ARGV[1])
+for i = 1, 2 do
+  local v = tonumber(redis.call('GET', KEYS[i]) or '0')
+  if v > 0 then redis.call('DECRBY', KEYS[i], math.min(cost, v)) end
+end
+if #KEYS >= 3 then
+  local u = tonumber(redis.call('HGET', KEYS[3], ARGV[2]) or '0')
+  if u > cost then redis.call('HINCRBY', KEYS[3], ARGV[2], -cost)
+  elseif u > 0 then redis.call('HDEL', KEYS[3], ARGV[2]) end
+end
+return 1
+`.trim();
+
+/** Compare-and-delete for claim(): only the holder's token releases the lock. */
+export const RELEASE_LUA = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
+return 0
 `.trim();
 
 export interface QuotaArgs {
@@ -32,6 +64,13 @@ export interface QuotaArgs {
   /** 0 disables the per-agent limit */
   agentLimit: number;
   ttlSecs: number;
+  /**
+   * Optional: HINCRBY usageKey usageField cost (and EXPIRE usageTtlSecs) inside
+   * the same atomic step, only when the request is admitted and cost > 0.
+   */
+  usageKey?: string;
+  usageField?: string;
+  usageTtlSecs?: number;
 }
 
 export interface QuotaResult {
@@ -59,6 +98,18 @@ export interface PentosStore {
   /** Delete every key starting with prefix (SCAN + DEL). For demo resets and tests, not the hot path. */
   deletePrefix(prefix: string): Promise<number>;
   close?(): Promise<void>;
+  /**
+   * Optional (additive): undo one admitted consume(), with the same args. The
+   * guard calls it when the handler answers 5xx. Stores without it do not refund.
+   */
+  refund?(args: QuotaArgs): Promise<void>;
+  /**
+   * Optional (additive): SET key token NX EX ttl, a lease-style lock. True if
+   * this caller now holds it. Without it the guard falls back to claimNonce().
+   */
+  claim?(key: string, token: string, ttlSecs: number): Promise<boolean>;
+  /** Optional: delete key only if it still holds token. */
+  release?(key: string, token: string): Promise<void>;
 }
 
 /** Escape glob metacharacters so a prefix matches literally in SCAN MATCH. */
@@ -72,7 +123,13 @@ function parseQuotaReply(reply: unknown): QuotaResult {
   return { ok: Number(r[0]) === 1, which, human: Number(r[2]), agent: Number(r[3]) };
 }
 
-const quotaArgv = (a: QuotaArgs) => [a.cost, a.humanLimit, a.agentLimit, a.ttlSecs].map(String);
+const hasUsage = (a: QuotaArgs) => !!a.usageKey && a.usageField !== undefined;
+const quotaKeys = (a: QuotaArgs) => (hasUsage(a) ? [a.humanKey, a.agentKey, a.usageKey!] : [a.humanKey, a.agentKey]);
+const quotaArgv = (a: QuotaArgs) => {
+  const base = [a.cost, a.humanLimit, a.agentLimit, a.ttlSecs].map(String);
+  return hasUsage(a) ? [...base, a.usageField!, String(a.usageTtlSecs ?? a.ttlSecs)] : base;
+};
+const refundArgv = (a: QuotaArgs) => [String(a.cost), a.usageField ?? ''];
 
 // ---------------------------------------------------------------- ioredis
 
@@ -93,7 +150,7 @@ interface IoRedisLike {
 }
 
 export class IoRedisStore implements PentosStore {
-  private sha?: string;
+  private readonly shas = new Map<string, string>();
 
   constructor(private readonly redis: IoRedisLike) {}
 
@@ -104,19 +161,39 @@ export class IoRedisStore implements PentosStore {
     return new IoRedisStore(client as unknown as IoRedisLike);
   }
 
+  /** EVALSHA with an EVAL fallback on NOSCRIPT. */
+  private async run(script: string, keys: string[], argv: string[]): Promise<unknown> {
+    let sha = this.shas.get(script);
+    if (!sha) {
+      sha = String(await this.redis.script('LOAD', script));
+      this.shas.set(script, sha);
+    }
+    try {
+      return await this.redis.evalsha(sha, keys.length, ...keys, ...argv);
+    } catch (e) {
+      if (!String((e as Error).message).includes('NOSCRIPT')) throw e;
+      return this.redis.eval(script, keys.length, ...keys, ...argv);
+    }
+  }
+
   async claimNonce(key: string, ttlSecs: number): Promise<boolean> {
     return (await this.redis.set(key, '1', 'EX', ttlSecs, 'NX')) === 'OK';
   }
 
   async consume(args: QuotaArgs): Promise<QuotaResult> {
-    const params = [args.humanKey, args.agentKey, ...quotaArgv(args)];
-    if (!this.sha) this.sha = String(await this.redis.script('LOAD', QUOTA_LUA));
-    try {
-      return parseQuotaReply(await this.redis.evalsha(this.sha, 2, ...params));
-    } catch (e) {
-      if (!String((e as Error).message).includes('NOSCRIPT')) throw e;
-      return parseQuotaReply(await this.redis.eval(QUOTA_LUA, 2, ...params));
-    }
+    return parseQuotaReply(await this.run(QUOTA_LUA, quotaKeys(args), quotaArgv(args)));
+  }
+
+  async refund(args: QuotaArgs): Promise<void> {
+    await this.run(REFUND_LUA, quotaKeys(args), refundArgv(args));
+  }
+
+  async claim(key: string, token: string, ttlSecs: number): Promise<boolean> {
+    return (await this.redis.set(key, token, 'EX', ttlSecs, 'NX')) === 'OK';
+  }
+
+  async release(key: string, token: string): Promise<void> {
+    await this.run(RELEASE_LUA, [key], [token]);
   }
 
   async peek(humanKey: string, agentKey: string) {
@@ -179,6 +256,8 @@ interface UpstashLike {
 /** Upstash Redis over REST (spec 11.4: EVALSHA with EVAL fallback, via createScript). */
 export class UpstashStore implements PentosStore {
   private readonly script: UpstashScript;
+  private refundScript?: UpstashScript;
+  private releaseScript?: UpstashScript;
 
   constructor(private readonly redis: UpstashLike) {
     this.script = redis.createScript(QUOTA_LUA);
@@ -196,7 +275,21 @@ export class UpstashStore implements PentosStore {
   }
 
   async consume(args: QuotaArgs): Promise<QuotaResult> {
-    return parseQuotaReply(await this.script.exec([args.humanKey, args.agentKey], quotaArgv(args)));
+    return parseQuotaReply(await this.script.exec(quotaKeys(args), quotaArgv(args)));
+  }
+
+  async refund(args: QuotaArgs): Promise<void> {
+    this.refundScript ??= this.redis.createScript(REFUND_LUA);
+    await this.refundScript.exec(quotaKeys(args), refundArgv(args));
+  }
+
+  async claim(key: string, token: string, ttlSecs: number): Promise<boolean> {
+    return (await this.redis.set(key, token, { nx: true, ex: ttlSecs })) === 'OK';
+  }
+
+  async release(key: string, token: string): Promise<void> {
+    this.releaseScript ??= this.redis.createScript(RELEASE_LUA);
+    await this.releaseScript.exec([key], [token]);
   }
 
   async peek(humanKey: string, agentKey: string) {
@@ -235,16 +328,66 @@ export class UpstashStore implements PentosStore {
     } while (String(cursor) !== '0');
     return n;
   }
-
 }
 
 // ---------------------------------------------------------------- memory
 
+export interface MemoryStoreOptions {
+  /**
+   * Sweep every expired key at most this often (amortised over normal calls),
+   * default 30 s. Without it, nonces and hashes never read again would stay in
+   * memory forever.
+   */
+  sweepEveryMs?: number;
+}
+
+/**
+ * In-process store. SINGLE PROCESS ONLY: quotas, nonces and receipt locks are
+ * not shared, so two instances behind a load balancer would each grant the full
+ * quota and accept each other's replays. Use Redis or Upstash for anything with
+ * more than one process. Expired keys are swept every `sweepEveryMs`.
+ */
 export class MemoryStore implements PentosStore {
+  /** Always true: this store is never shared between processes. */
+  readonly singleProcess = true;
   private readonly kv = new Map<string, { v: number; exp: number }>();
   private readonly hashes = new Map<string, { h: Map<string, number>; exp: number }>();
+  private readonly strings = new Map<string, { v: string; exp: number }>();
+  private readonly sweepEvery: number;
+  private lastSweep: number;
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly now: () => number = Date.now,
+    opts: MemoryStoreOptions = {},
+  ) {
+    this.sweepEvery = opts.sweepEveryMs ?? 30_000;
+    this.lastSweep = this.now();
+  }
+
+  /** Drop every expired key now. Returns how many were removed. */
+  sweep(): number {
+    const t = this.now();
+    this.lastSweep = t;
+    let n = 0;
+    for (const m of [this.kv, this.hashes, this.strings] as Array<Map<string, { exp: number }>>) {
+      for (const [k, e] of m) {
+        if (e.exp <= t) {
+          m.delete(k);
+          n++;
+        }
+      }
+    }
+    return n;
+  }
+
+  private maybeSweep() {
+    if (this.now() - this.lastSweep >= this.sweepEvery) this.sweep();
+  }
+
+  /** Keys held, expired or not yet swept (tests and monitoring). */
+  size(): number {
+    return this.kv.size + this.hashes.size + this.strings.size;
+  }
 
   private live(key: string): number | undefined {
     const e = this.kv.get(key);
@@ -257,12 +400,14 @@ export class MemoryStore implements PentosStore {
   }
 
   async claimNonce(key: string, ttlSecs: number): Promise<boolean> {
+    this.maybeSweep();
     if (this.live(key) !== undefined) return false;
     this.kv.set(key, { v: 1, exp: this.now() + ttlSecs * 1000 });
     return true;
   }
 
   async consume(a: QuotaArgs): Promise<QuotaResult> {
+    this.maybeSweep();
     const h = this.live(a.humanKey) ?? 0;
     const ag = this.live(a.agentKey) ?? 0;
     if (h + a.cost > a.humanLimit) return { ok: false, which: 'human', human: h, agent: ag };
@@ -271,15 +416,31 @@ export class MemoryStore implements PentosStore {
       const exp = this.now() + a.ttlSecs * 1000;
       this.kv.set(a.humanKey, { v: h + a.cost, exp });
       this.kv.set(a.agentKey, { v: ag + a.cost, exp });
+      if (hasUsage(a)) this.hincr(a.usageKey!, a.usageField!, a.cost, a.usageTtlSecs ?? a.ttlSecs);
     }
     return { ok: true, which: 'ok', human: h + a.cost, agent: ag + a.cost };
+  }
+
+  async refund(a: QuotaArgs): Promise<void> {
+    for (const k of [a.humanKey, a.agentKey]) {
+      const v = this.live(k);
+      if (v && v > 0) this.kv.set(k, { v: Math.max(0, v - a.cost), exp: this.kv.get(k)!.exp });
+    }
+    if (hasUsage(a)) {
+      const e = this.hashes.get(a.usageKey!);
+      if (e && e.exp > this.now()) {
+        const u = e.h.get(a.usageField!) ?? 0;
+        if (u > a.cost) e.h.set(a.usageField!, u - a.cost);
+        else e.h.delete(a.usageField!);
+      }
+    }
   }
 
   async peek(humanKey: string, agentKey: string) {
     return { human: this.live(humanKey) ?? 0, agent: this.live(agentKey) ?? 0 };
   }
 
-  async account(key: string, field: string, by: number, ttlSecs: number): Promise<void> {
+  private hincr(key: string, field: string, by: number, ttlSecs: number) {
     let e = this.hashes.get(key);
     if (!e || e.exp <= this.now()) {
       e = { h: new Map(), exp: 0 };
@@ -289,15 +450,19 @@ export class MemoryStore implements PentosStore {
     e.exp = this.now() + ttlSecs * 1000;
   }
 
+  async account(key: string, field: string, by: number, ttlSecs: number): Promise<void> {
+    this.maybeSweep();
+    this.hincr(key, field, by, ttlSecs);
+  }
+
   async hgetall(key: string): Promise<Record<string, string>> {
     const e = this.hashes.get(key);
     if (!e || e.exp <= this.now()) return {};
     return Object.fromEntries([...e.h].map(([k, v]) => [k, String(v)]));
   }
 
-  private readonly strings = new Map<string, { v: string; exp: number }>();
-
   async put(key: string, value: string, ttlSecs: number) {
+    this.maybeSweep();
     this.strings.set(key, { v: value, exp: this.now() + ttlSecs * 1000 });
   }
 
@@ -306,6 +471,17 @@ export class MemoryStore implements PentosStore {
     if (!e || e.exp <= this.now()) return null;
     return e.v;
   }
+
+  async claim(key: string, token: string, ttlSecs: number): Promise<boolean> {
+    if ((await this.get(key)) !== null) return false;
+    await this.put(key, token, ttlSecs);
+    return true;
+  }
+
+  async release(key: string, token: string): Promise<void> {
+    if ((await this.get(key)) === token) this.strings.delete(key);
+  }
+
   async deletePrefix(prefix: string): Promise<number> {
     let n = 0;
     for (const m of [this.kv, this.hashes, this.strings] as Array<Map<string, unknown>>) {
@@ -318,7 +494,6 @@ export class MemoryStore implements PentosStore {
     }
     return n;
   }
-
 }
 
 export type StoreConfig =
