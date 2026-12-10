@@ -241,7 +241,7 @@ impl Suite {
 
     fn verify_service(&mut self, id: &str) {
         let admin = self.admin.clone();
-        self.exec(&admin, &ExecuteMsg::VerifyService { service_id: id.to_string(), verified: true }, &[])
+        self.exec(&admin, &ExecuteMsg::VerifyService { service_id: id.to_string(), verified: true, expect_gateway_pubkey: None, expect_url: None, expect_policy_hash: None }, &[])
             .unwrap();
     }
 
@@ -855,9 +855,9 @@ fn reports_only_count_from_verified_services_once_per_day() {
     assert_eq!(s.reputation(&human).score, 500);
 
     // Only the admin can verify.
-    let verify = ExecuteMsg::VerifyService { service_id: "griefer-svc".into(), verified: true };
+    let verify = ExecuteMsg::VerifyService { service_id: "griefer-svc".into(), verified: true, expect_gateway_pubkey: None, expect_url: None, expect_policy_hash: None };
     assert_eq!(s.exec(&human, &verify, &[]).unwrap_err(), ContractError::Unauthorized);
-    let missing = ExecuteMsg::VerifyService { service_id: "nope".into(), verified: true };
+    let missing = ExecuteMsg::VerifyService { service_id: "nope".into(), verified: true, expect_gateway_pubkey: None, expect_url: None, expect_policy_hash: None };
     assert_eq!(s.exec(&admin, &missing, &[]).unwrap_err(), ContractError::ServiceNotFound);
     s.exec(&admin, &verify, &[]).unwrap();
     let svc: Option<pentos::state::Service> = s.q(&QueryMsg::Service { service_id: "griefer-svc".into() });
@@ -1074,7 +1074,7 @@ fn funds_sent_to_non_payable_messages_are_refused() {
         ExecuteMsg::UpdateConfig { attestor_pubkey: None, bind_ttl_max_secs: Some(DAY), max_agents_per_principal: None },
         ExecuteMsg::ProposeAdmin { new_admin: human.to_string() },
         ExecuteMsg::Unbind { did_hash: did_hash("did:me:alice") },
-        ExecuteMsg::VerifyService { service_id: "nope".into(), verified: true },
+        ExecuteMsg::VerifyService { service_id: "nope".into(), verified: true, expect_gateway_pubkey: None, expect_url: None, expect_policy_hash: None },
     ];
     for m in &admin_msgs {
         assert_eq!(s.exec(&admin, m, &one).unwrap_err(), ContractError::NonPayable, "{m:?}");
@@ -1670,6 +1670,253 @@ fn a_missing_did_record_never_blocks_revoke_all() {
     s.exec(&human, &ExecuteMsg::RevokeAll {}, &[]).unwrap();
     assert_eq!(s.reputation(&human).revocations, 2);
     assert_eq!(s.principal(&human).unwrap().revocations, 2);
+}
+
+// ---------------------------------------------------------------------------
+// 0.4.0 admin tools: VoidReport, AllowRebind, pinned VerifyService
+// ---------------------------------------------------------------------------
+
+fn stored_report(s: &Suite, id: u64) -> pentos::state::Report {
+    s.q::<Option<pentos::state::Report>>(&QueryMsg::Report { id }).unwrap()
+}
+
+fn reported_suite() -> Suite {
+    let mut s = Suite::new();
+    let human = s.human.clone();
+    s.register_service("ticketdrop-demo");
+    s.verify_service("ticketdrop-demo");
+    s.bind(&human, "did:me:alice");
+    s.register(&human, 0..2, &["api:read"], 0);
+    s
+}
+
+#[test]
+fn void_report_gives_back_a_counted_strike() {
+    let mut s = reported_suite();
+    let (admin, human) = (s.admin.clone(), s.human.clone());
+    let res = s.report("ticketdrop-demo", 0);
+    assert_eq!(attr(&res, "wasm-report", "counted").as_deref(), Some("true"));
+    assert_eq!(s.reputation(&human).reports_against, 1);
+    let r = stored_report(&s, 1);
+    assert_eq!((r.did_hash.as_str(), r.counted, r.voided), (did_hash("did:me:alice").as_str(), Some(true), false));
+
+    let res = s.exec(&admin, &ExecuteMsg::VoidReport { id: 1 }, &[]).unwrap();
+    assert_eq!(attr(&res, "wasm-report_void", "id").as_deref(), Some("1"));
+    assert_eq!(attr(&res, "wasm-report_void", "uncounted").as_deref(), Some("true"));
+    assert_eq!(s.reputation(&human).reports_against, 0);
+    assert!(stored_report(&s, 1).voided);
+
+    // once only
+    assert_eq!(s.exec(&admin, &ExecuteMsg::VoidReport { id: 1 }, &[]).unwrap_err(), ContractError::ReportVoided);
+    assert_eq!(s.reputation(&human).reports_against, 0);
+    // a later, genuine report that day counts again
+    let res = s.report("ticketdrop-demo", 1);
+    assert_eq!(attr(&res, "wasm-report", "counted").as_deref(), Some("true"));
+    assert_eq!(s.reputation(&human).reports_against, 1);
+}
+
+#[test]
+fn void_report_is_admin_only_and_needs_a_real_id() {
+    let mut s = reported_suite();
+    let (admin, op, human) = (s.admin.clone(), s.operator.clone(), s.human.clone());
+    s.report("ticketdrop-demo", 0);
+    assert_eq!(s.exec(&op, &ExecuteMsg::VoidReport { id: 1 }, &[]).unwrap_err(), ContractError::Unauthorized);
+    assert_eq!(s.exec(&human, &ExecuteMsg::VoidReport { id: 1 }, &[]).unwrap_err(), ContractError::Unauthorized);
+    assert_eq!(s.exec(&admin, &ExecuteMsg::VoidReport { id: 2 }, &[]).unwrap_err(), ContractError::ReportNotFound);
+    assert_eq!(s.exec(&admin, &ExecuteMsg::VoidReport { id: 0 }, &[]).unwrap_err(), ContractError::ReportNotFound);
+    assert_eq!(s.reputation(&human).reports_against, 1);
+    assert!(s.q::<Option<pentos::state::Report>>(&QueryMsg::Report { id: 9 }).is_none());
+}
+
+#[test]
+fn voiding_an_uncounted_report_changes_no_reputation() {
+    let mut s = reported_suite();
+    let (admin, human) = (s.admin.clone(), s.human.clone());
+    s.report("ticketdrop-demo", 0); // counted
+    let res = s.report("ticketdrop-demo", 1); // same (service, DID, day): not counted
+    assert_eq!(attr(&res, "wasm-report", "counted").as_deref(), Some("false"));
+    let res = s.exec(&admin, &ExecuteMsg::VoidReport { id: 2 }, &[]).unwrap();
+    assert_eq!(attr(&res, "wasm-report_void", "uncounted").as_deref(), Some("false"));
+    assert_eq!(s.reputation(&human).reports_against, 1, "the counted one still stands");
+    assert!(stored_report(&s, 2).voided);
+    // and voiding the counted one afterwards gives back exactly one strike
+    s.exec(&admin, &ExecuteMsg::VoidReport { id: 1 }, &[]).unwrap();
+    assert_eq!(s.reputation(&human).reports_against, 0);
+
+    // a report from an unverified service never counted either
+    let op = s.operator.clone();
+    s.exec(
+        &op,
+        &ExecuteMsg::RegisterService {
+            service_id: "unverified".into(),
+            gateway_pubkey: pubkey_hex(&key(9)),
+            policy_hash: "ab".repeat(32),
+            url: "https://other.example".into(),
+        },
+        &[],
+    )
+    .unwrap();
+    s.report("unverified", 0);
+    let res = s.exec(&admin, &ExecuteMsg::VoidReport { id: 3 }, &[]).unwrap();
+    assert_eq!(attr(&res, "wasm-report_void", "uncounted").as_deref(), Some("false"));
+    assert_eq!(s.reputation(&human).reports_against, 0);
+}
+
+/// Reports filed by 0.3.x have no `did_hash` / `counted`: VoidReport works it
+/// out from the strike record, and never gives back the same strike twice.
+#[test]
+fn void_report_handles_reports_filed_before_0_4_0() {
+    let mut s = reported_suite();
+    let (admin, human) = (s.admin.clone(), s.human.clone());
+    s.report("ticketdrop-demo", 0); // counted
+    s.report("ticketdrop-demo", 1); // not counted
+    {
+        let ns = [b"contract_data/".as_slice(), s.contract.as_bytes()].concat();
+        let mut st = Prefixed::new(s.app.storage_mut(), &[b"wasm", &ns]);
+        for id in [1u64, 2] {
+            let mut r = pentos::state::REPORTS.load(&st, id).unwrap();
+            r.did_hash = String::new();
+            r.counted = None;
+            pentos::state::REPORTS.save(&mut st, id, &r).unwrap();
+        }
+    }
+    assert_eq!(s.reputation(&human).reports_against, 1);
+    // void the uncounted one first: the strike exists, so it is given back once
+    let res = s.exec(&admin, &ExecuteMsg::VoidReport { id: 2 }, &[]).unwrap();
+    assert_eq!(attr(&res, "wasm-report_void", "uncounted").as_deref(), Some("true"));
+    assert_eq!(s.reputation(&human).reports_against, 0);
+    assert_eq!(stored_report(&s, 2).did_hash, did_hash("did:me:alice"));
+    // the other report of that key finds no strike left: nothing twice
+    let res = s.exec(&admin, &ExecuteMsg::VoidReport { id: 1 }, &[]).unwrap();
+    assert_eq!(attr(&res, "wasm-report_void", "uncounted").as_deref(), Some("false"));
+    assert_eq!(s.reputation(&human).reports_against, 0);
+}
+
+#[test]
+fn allow_rebind_lifts_the_unbind_ban() {
+    let mut s = Suite::new();
+    let (admin, human, op) = (s.admin.clone(), s.human.clone(), s.operator.clone());
+    s.bind(&human, "did:me:alice");
+    let did = did_hash("did:me:alice");
+    s.exec(&admin, &ExecuteMsg::Unbind { did_hash: did.clone() }, &[]).unwrap();
+    let fresh = s.bind_msg_with(&s.attestor.clone(), &human, "did:me:alice", s.now() + DAY);
+    assert_eq!(s.exec(&human, &fresh, &[]).unwrap_err(), ContractError::DidUnbound);
+
+    let allow = ExecuteMsg::AllowRebind { did_hash: did.to_uppercase(), addr: human.to_string() };
+    assert_eq!(s.exec(&op, &allow, &[]).unwrap_err(), ContractError::Unauthorized);
+    assert_eq!(s.exec(&human, &allow, &[]).unwrap_err(), ContractError::Unauthorized);
+    let res = s.exec(&admin, &allow, &[]).unwrap();
+    assert_eq!(attr(&res, "wasm-rebind_allowed", "did_hash"), Some(did.clone()));
+    assert_eq!(attr(&res, "wasm-rebind_allowed", "addr"), Some(human.to_string()));
+    // twice: nothing left to lift
+    assert_eq!(s.exec(&admin, &allow, &[]).unwrap_err(), ContractError::NotUnbound);
+
+    s.exec(&human, &fresh, &[]).unwrap();
+    let p = s.principal(&human).unwrap();
+    assert!(p.bound);
+    assert_eq!(p.did_hash, did);
+}
+
+#[test]
+fn allow_rebind_refuses_addresses_that_were_never_unbound() {
+    let mut s = Suite::new();
+    let (admin, human, human2) = (s.admin.clone(), s.human.clone(), s.human2.clone());
+    s.bind(&human, "did:me:alice");
+    let did = did_hash("did:me:alice");
+    let never = ExecuteMsg::AllowRebind { did_hash: did.clone(), addr: human.to_string() };
+    assert_eq!(s.exec(&admin, &never, &[]).unwrap_err(), ContractError::NotUnbound);
+    s.exec(&admin, &ExecuteMsg::Unbind { did_hash: did.clone() }, &[]).unwrap();
+    // the ban is per (DID, address): another address has nothing to lift
+    let other = ExecuteMsg::AllowRebind { did_hash: did.clone(), addr: human2.to_string() };
+    assert_eq!(s.exec(&admin, &other, &[]).unwrap_err(), ContractError::NotUnbound);
+    let bad = ExecuteMsg::AllowRebind { did_hash: "zz".into(), addr: human.to_string() };
+    assert_eq!(s.exec(&admin, &bad, &[]).unwrap_err(), ContractError::InvalidField { field: "did_hash".into() });
+    let bad_addr = ExecuteMsg::AllowRebind { did_hash: did, addr: "not-an-address".into() };
+    let err = s.exec(&admin, &bad_addr, &[]).unwrap_err();
+    // a bad address never lifts anything (the mock API accepts any string, a chain refuses it)
+    assert!(matches!(err, ContractError::Std(_) | ContractError::NotUnbound), "{err:?}");
+}
+
+fn pinned(gw: Option<String>, url: Option<&str>, policy: Option<String>) -> ExecuteMsg {
+    ExecuteMsg::VerifyService {
+        service_id: "ticketdrop-demo".into(),
+        verified: true,
+        expect_gateway_pubkey: gw,
+        expect_url: url.map(str::to_string),
+        expect_policy_hash: policy,
+    }
+}
+
+fn service_verified(s: &Suite) -> bool {
+    s.q::<Option<pentos::state::Service>>(&QueryMsg::Service { service_id: "ticketdrop-demo".into() }).unwrap().verified
+}
+
+#[test]
+fn pinned_verify_service_refuses_a_changed_service() {
+    let mut s = Suite::new();
+    let admin = s.admin.clone();
+    s.register_service("ticketdrop-demo");
+    let (gw, url, policy) = (pubkey_hex(&key(9)), "https://demo.pentos.xyz", "ab".repeat(32));
+
+    let wrong_gw = pinned(Some(pubkey_hex(&key(8))), Some(url), Some(policy.clone()));
+    assert_eq!(s.exec(&admin, &wrong_gw, &[]).unwrap_err(), ContractError::ServiceChanged { field: "gateway_pubkey".into() });
+    let wrong_url = pinned(Some(gw.clone()), Some("https://demo.pentos.xyz/"), Some(policy.clone()));
+    assert_eq!(s.exec(&admin, &wrong_url, &[]).unwrap_err(), ContractError::ServiceChanged { field: "url".into() });
+    let wrong_policy = pinned(Some(gw.clone()), Some(url), Some("cd".repeat(32)));
+    assert_eq!(s.exec(&admin, &wrong_policy, &[]).unwrap_err(), ContractError::ServiceChanged { field: "policy_hash".into() });
+    assert!(!service_verified(&s));
+
+    // each pin alone is checked
+    assert!(s.exec(&admin, &pinned(None, Some("https://x.example"), None), &[]).is_err());
+    assert!(s.exec(&admin, &pinned(None, None, Some("00".repeat(32))), &[]).is_err());
+    assert!(!service_verified(&s));
+
+    // non-admin, even with matching pins
+    let op = s.operator.clone();
+    let good = pinned(Some(gw.to_uppercase()), Some(url), Some(policy.to_uppercase()));
+    assert_eq!(s.exec(&op, &good, &[]).unwrap_err(), ContractError::Unauthorized);
+
+    // matching pins (hex compared case-insensitively) verify
+    let res = s.exec(&admin, &good, &[]).unwrap();
+    assert_eq!(attr(&res, "wasm-service_verify", "pinned").as_deref(), Some("true"));
+    assert!(service_verified(&s));
+}
+
+/// The front-run the pins stop: the operator swaps the URL after the admin
+/// checked the service, before the admin's VerifyService lands.
+#[test]
+fn pinned_verify_service_stops_a_front_run() {
+    let mut s = Suite::new();
+    let (admin, op) = (s.admin.clone(), s.operator.clone());
+    s.register_service("ticketdrop-demo");
+    let seen = pinned(Some(pubkey_hex(&key(9))), Some("https://demo.pentos.xyz"), Some("ab".repeat(32)));
+    let swap = ExecuteMsg::UpdatePolicy {
+        service_id: "ticketdrop-demo".into(),
+        policy_hash: "ab".repeat(32),
+        gateway_pubkey: None,
+        url: Some("https://evil.example".into()),
+    };
+    s.exec(&op, &swap, &[]).unwrap();
+    assert_eq!(s.exec(&admin, &seen, &[]).unwrap_err(), ContractError::ServiceChanged { field: "url".into() });
+    assert!(!service_verified(&s));
+    // without pins (0.3.x callers) the old behaviour is unchanged
+    let res = s.exec(&admin, &pinned(None, None, None), &[]).unwrap();
+    assert_eq!(attr(&res, "wasm-service_verify", "pinned").as_deref(), Some("false"));
+    assert!(service_verified(&s));
+}
+
+/// 0.3.x VerifyService JSON (no expect_* keys) still parses, and 0.3.x
+/// reports in storage still load.
+#[test]
+fn verify_service_json_without_pins_still_parses() {
+    let msg: ExecuteMsg = cosmwasm_std::from_json(br#"{"verify_service":{"service_id":"x","verified":true}}"#).unwrap();
+    assert_eq!(
+        msg,
+        ExecuteMsg::VerifyService { service_id: "x".into(), verified: true, expect_gateway_pubkey: None, expect_url: None, expect_policy_hash: None }
+    );
+    let r: pentos::state::Report =
+        cosmwasm_std::from_json(br#"{"service_id":"s","agent":"a","owner":"o","evidence_hash":"e","at":"0"}"#).unwrap();
+    assert_eq!((r.did_hash.as_str(), r.counted, r.voided), ("", None, false));
 }
 
 /// Length-prefixed multilevel namespace, as cosmwasm's PrefixedStorage builds it.

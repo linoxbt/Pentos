@@ -7,7 +7,8 @@
  * UpdatePolicy when the service already exists with a different hash. The gateway
  * pubkey is the operator account's secp256k1 key unless GATEWAY_PUBKEY is set.
  * --verify marks the service verified from the admin (ADMIN_MNEMONIC, else DEPLOYER_MNEMONIC), so its
- * abuse reports count toward reputation.
+ * abuse reports count toward reputation. The verify pins the gateway key, URL and policy hash this
+ * script just registered (contract 0.4.0), so an operator cannot swap them before the verify lands.
  */
 import { config as loadEnv } from 'dotenv';
 import { readFileSync } from 'node:fs';
@@ -16,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SigningCosmWasmClient } from '@cosmjs/cosmwasm-stargate';
 import { DirectSecp256k1HdWallet } from '@cosmjs/proto-signing';
 import { GasPrice } from '@cosmjs/stargate';
-import { bytesToHex, type Policy, type ServiceView } from '@pentos/shared';
+import { bytesToHex, type ExecuteMsg, type Policy, type ServiceView } from '@pentos/shared';
 import { policyHash, validatePolicy } from '@pentos/gateway';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -41,6 +42,19 @@ export interface RegisterServiceResult {
   action: 'registered' | 'updated' | 'unchanged';
   txHash?: string;
   verifyTxHash?: string;
+}
+
+/** VerifyService pinned to what the admin expects the service to be (contract 0.4.0). */
+export function verifyServiceMsg(serviceId: string, expect: { gatewayPubkey: string; url: string; policyHash: string }) {
+  return {
+    verify_service: {
+      service_id: serviceId,
+      verified: true,
+      expect_gateway_pubkey: expect.gatewayPubkey.toLowerCase(),
+      expect_url: expect.url,
+      expect_policy_hash: expect.policyHash.toLowerCase(),
+    },
+  } satisfies ExecuteMsg;
 }
 
 async function signer(mnemonic: string, o: RegisterServiceOpts) {
@@ -76,7 +90,8 @@ export async function registerService(o: RegisterServiceOpts): Promise<RegisterS
       if (!o.adminMnemonic) throw new Error('--verify needs the contract admin mnemonic (ADMIN_MNEMONIC or DEPLOYER_MNEMONIC)');
       const admin = await signer(o.adminMnemonic, o);
       try {
-        const r = await admin.client.execute(admin.address, o.contract, { verify_service: { service_id: serviceId, verified: true } }, 1.5);
+        const msg = verifyServiceMsg(serviceId, { gatewayPubkey: o.gatewayPubkey ?? op.pubkeyHex, url: o.url, policyHash: hash });
+        const r = await admin.client.execute(admin.address, o.contract, msg, 1.5);
         res.verifyTxHash = r.transactionHash;
       } finally {
         admin.client.disconnect();

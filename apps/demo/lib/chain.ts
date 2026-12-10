@@ -140,6 +140,10 @@ export const FRIENDLY: Record<ContractErrorName, string> = {
   NonPayable: 'This action does not take funds; send it without MEC attached',
   EmptyBatch: 'Add at least one agent',
   InvalidMigration: 'The contract migration was refused',
+  ReportNotFound: 'No report with that id was filed',
+  ReportVoided: 'That report was already voided',
+  NotUnbound: 'That wallet was never unbound from this ME ID, so there is nothing to lift',
+  ServiceChanged: 'The service changed after it was checked; check it again before verifying',
 };
 
 export class TxError extends Error {
