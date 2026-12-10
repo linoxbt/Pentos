@@ -10,6 +10,7 @@
  * Needs in .env: PENTOS_RPC, DEPLOYER_MNEMONIC, and for pentos also
  * ATTESTOR_PRIVATE_KEY or ATTESTOR_PUBKEY_HEX (and optionally ADMIN_ADDRESS).
  */
+import { createHash } from 'node:crypto';
 import { config as loadEnv } from 'dotenv';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -17,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { SigningCosmWasmClient } from '@cosmjs/cosmwasm-stargate';
 import { DirectSecp256k1HdWallet } from '@cosmjs/proto-signing';
 import { GasPrice } from '@cosmjs/stargate';
-import { chainFromEnv, pubkeyFromPrivate, requireEndpoints, type InstantiateMsg } from '@pentos/shared';
+import { chainFromEnv, pubkeyFromPrivate, requireEndpoints, type InstantiateMsg, withMinFee, minFeeFromEnv, cometClient } from '@pentos/shared';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** PENTOS_ENV_FILE=.env.devnet selects the local devnet; default is .env (ME Hub testnet). */
@@ -92,7 +93,7 @@ function attestorPubkeyBase64(): string {
 async function main(): Promise<void> {
   const target = process.argv[2] as Target;
   if (target !== 'hello' && target !== 'pentos') {
-    throw new Error('usage: tsx scripts/deploy.ts <hello|pentos> [--wasm path]');
+    throw new Error('usage: tsx scripts/deploy.ts <hello|pentos> [--wasm path] [--code-id N [--store-tx HASH]]');
   }
   const cfg = chainFromEnv();
   requireEndpoints(cfg, ['rpc']);
@@ -111,17 +112,34 @@ async function main(): Promise<void> {
 
   // [CONFIRM] If ME Hub uses a non-standard account type, CosmJS needs a custom
   // accountParser here. Log one raw account query in week 1 and adjust.
-  const client = await SigningCosmWasmClient.connectWithSigner(cfg.rpc, wallet, {
-    gasPrice: GasPrice.fromString(cfg.gasPrice),
-  });
+  const client = withMinFee(
+    await SigningCosmWasmClient.createWithSigner(await cometClient(cfg.rpc), wallet, { gasPrice: GasPrice.fromString(cfg.gasPrice) }),
+    { gasPrice: cfg.gasPrice, minFee: minFeeFromEnv(process.env, cfg.chainId) },
+  );
   const chainId = await client.getChainId();
   if (chainId !== cfg.chainId) throw new Error(`RPC is on ${chainId}, expected ${cfg.chainId}`);
   const balance = await client.getBalance(sender, cfg.denom);
   console.log(`deployer ${sender} on ${chainId}: ${balance.amount} ${balance.denom}`);
-  console.log(`uploading ${wasmPath} (${wasm.length} bytes)...`);
+  if (!arg('--code-id')) console.log(`uploading ${wasmPath} (${wasm.length} bytes)...`);
 
-  const upload = await client.upload(sender, wasm, GAS_MULTIPLIER, `pentos ${target}`);
-  console.log(`  code_id ${upload.codeId}  store tx ${txLink(upload.transactionHash)}`);
+  // --code-id N reuses code already on chain (a big upload can fail at a flaky RPC gateway
+  // after the store went through); its checksum must match the wasm given here.
+  const reuse = arg('--code-id');
+  let upload: { codeId: number; transactionHash: string };
+  if (reuse) {
+    const codeId = Number(reuse);
+    if (!Number.isSafeInteger(codeId) || codeId <= 0) throw new Error('--code-id must be a positive integer');
+    const details = await client.getCodeDetails(codeId);
+    const local = createHash('sha256').update(wasm).digest('hex');
+    if (details.checksum.toLowerCase() !== local) {
+      throw new Error(`code ${codeId} on chain has checksum ${details.checksum}, but ${wasmPath} is ${local}`);
+    }
+    upload = { codeId, transactionHash: arg('--store-tx') ?? '' };
+    console.log(`  reusing code_id ${codeId} (checksum matches ${wasmPath})`);
+  } else {
+    upload = await client.upload(sender, wasm, GAS_MULTIPLIER, `pentos ${target}`);
+    console.log(`  code_id ${upload.codeId}  store tx ${txLink(upload.transactionHash)}`);
+  }
 
   if (target === 'hello') {
     const inst = await client.instantiate(sender, upload.codeId, { count: 0 }, 'pentos-hello', GAS_MULTIPLIER);
@@ -166,7 +184,7 @@ async function main(): Promise<void> {
       admin,
       instantiate_msg: msg,
       // Run records for the submission: add one tx hash per message type as the demo runs.
-      txs: { ...(prev.txs ?? {}), store: upload.transactionHash, instantiate: inst.transactionHash },
+      txs: { ...(prev.txs ?? {}), ...(upload.transactionHash ? { store: upload.transactionHash } : {}), instantiate: inst.transactionHash },
     },
   });
   upsertEnv({ PENTOS_CONTRACT: inst.contractAddress, PENTOS_CODE_ID: String(upload.codeId), PENTOS_EPOCH_SECS: String(epochSecs) });

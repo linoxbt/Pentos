@@ -2,7 +2,7 @@
 
 The spec (`docs/Pentos_Build_Spec.pdf`) divided into 8 phases. Each phase ends with
 green tests and a commit. Every chain test runs on a local CosmWasm devnet (wasmd with ME Hub
-settings); nothing has run on the ME testnet yet, because ME has not published an RPC endpoint.
+settings). The ME testnet endpoints and the live ME ID lookup are checked in docs/RUNBOOK.md section 0.
 The repo is on GitHub, and CI (`.github/workflows/ci.yml`) runs `pnpm lint`, `pnpm typecheck`,
 `pnpm test:ts`, the web app build, clippy, `cargo test` and the wasm build with `cosmwasm-check`.
 Status: `[ ]` todo, `[~]` in progress, `[x]` done.
@@ -15,6 +15,7 @@ Spec 7, 8, 16, 19, 20 (M0, M1)
 - [x] `scripts/keygen.ts`, `scripts/deploy.ts`
 - [x] Contract hardening: verified-service reports (admin allowlist), one report strike per (service, owner, UTC day)
 - [x] Independent review fixes (crate 0.3.0): reputation kept per DID (re-binding from another address keeps it), `DidUnbound` after admin `Unbind`, re-verification after a new gateway key or URL, detached owners' agents report `epoch`; gateway hard refusals, lookup lanes, `non_canonical_path`, case-insensitive route matching; SDK stops following redirects
+- [x] Admin remediation tools (crate 0.4.0): `VoidReport`, `AllowRebind`, pinned `VerifyService` (`expect_*`), `Report { id }` query, `pnpm admin`
 - [x] Audit fixes (crate 0.2.0): admin `Unbind`, two-step admin transfer (`ProposeAdmin` / `AcceptAdmin`), DID re-binding after `attested_until` + 1 day, agent key-possession signatures (`pentos/reg/v1`), `nonpayable` except `Deposit` / `PostBond`, high-S signatures rejected, receipts only for ended epochs, config and expiry bounds, `https` service URLs, cw2-guarded `migrate`, only revocations of valid agents count
 - [x] Configurable bech32 prefix and denom (devnet vs ME Hub)
 - [x] Local devnet: `wasmd` v0.43 (wasmvm 1.4) built with prefix `me`, denom `umec`, `scripts/devnet.sh`

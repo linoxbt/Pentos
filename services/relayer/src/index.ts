@@ -22,6 +22,7 @@ const relayer = new Relayer({
   contract: config.contract,
   prefix: config.prefix,
   gasPrice: config.gasPrice,
+  minFee: config.minFee,
   gasMultiplier: config.gasMultiplier,
   maxQueuedPerAgent: config.rateLimit.perAgentQueued,
   txTimeoutMs: config.txTimeoutMs,

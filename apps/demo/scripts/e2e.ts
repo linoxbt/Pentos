@@ -18,6 +18,7 @@
  *   scraping x3 files a counted Report (500 -> 400; -100 for reused humans); the epoch receipt includes the
  *   human and the proof verifies on-chain; RevokeAll refuses all 50 agents in < 5 s.
  */
+import { cometClient } from '@pentos/shared';
 import { CosmWasmClient } from '@cosmjs/cosmwasm-stargate';
 import { config as loadEnv } from 'dotenv';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -44,6 +45,7 @@ import {
   ensureBound,
   freshHuman,
   humanFrom,
+  mec,
   registerAgents,
   type Env,
   type Human,
@@ -55,6 +57,8 @@ const demoDir = resolve(here, '..');
 loadEnv({ path: resolve(root, envFileName()), quiet: true });
 const env = process.env as unknown as Env & Record<string, string>;
 const PLAN = humanPlan(process.env);
+/** MEC to base units on this chain */
+const M = (display: string) => mec(env, display);
 const RUNS = Number(process.env.E2E_RUNS ?? 3);
 const SHOTS = resolve(demoDir, '.runs');
 const RELAYER_PORT = 8796;
@@ -175,8 +179,8 @@ async function oneRun(i: number, deployer: Human | null, policy: Policy, page: a
 
     const human: Human = PLAN.kind === 'given' ? await humanFrom(env, PLAN.human) : await freshHuman(env, deployer!);
     const bind = await ensureBound(env, human);
-    const agents = await registerAgents(env, human, 50, { scopes: ['tickets:buy', 'pay'], capUmec: '50000', label: `run${i}` });
-    const mate: Human = PLAN.kind === 'given' ? await humanFrom(env, PLAN.teammate) : await freshHuman(env, deployer!, '1000000');
+    const agents = await registerAgents(env, human, 50, { scopes: ['tickets:buy', 'pay'], capUmec: M('0.05'), label: `run${i}` });
+    const mate: Human = PLAN.kind === 'given' ? await humanFrom(env, PLAN.teammate) : await freshHuman(env, deployer!, M('1'));
     await ensureBound(env, mate);
     const mateKeys = await registerAgents(env, mate, 1, { scopes: ['tickets:buy'], capUmec: '0', label: 'mate' });
     const swarm = agentsFor({ ...env, PENTOS_RELAYER_URL: `http://127.0.0.1:${RELAYER_PORT}` }, agents.keys);
@@ -208,12 +212,12 @@ async function oneRun(i: number, deployer: Human | null, policy: Policy, page: a
     expect(mcp.valid === true && mcp.status === 429 && mcp.code === 'human_quota_exhausted', 'MCP agent refused at the human limit', mcp);
 
     const pay = await actPay({ ...env, PENTOS_RELAYER_URL: `http://127.0.0.1:${RELAYER_PORT}` }, demo, human, swarm, {
-      amount: '10000',
-      capUmec: '100000',
+      amount: M('0.01'),
+      capUmec: M('0.1'),
       to: env.MERCHANT_ADDRESS!,
     });
     expect(pay.results.ok === 10 && pay.results.HumanCapExceeded === 40, 'pay: 10 ok, 40 HumanCapExceeded', pay.results);
-    expect(pay.spentThisRun === '100000', 'exactly 0.1 MEC spent', pay.spentThisRun);
+    expect(pay.spentThisRun === M('0.1'), 'exactly 0.1 MEC spent', pay.spentThisRun);
     await shot('3-pay');
 
     // A counted report costs a reused human 100 reputation for good, so with reused
@@ -296,7 +300,7 @@ async function checkReputationBudget(policy: Policy) {
 
 async function main() {
   mkdirSync(SHOTS, { recursive: true });
-  const reader = await CosmWasmClient.connect(env.PENTOS_RPC);
+  const reader = await CosmWasmClient.create(await cometClient(env.PENTOS_RPC));
   EPOCH_SECS = ((await reader.queryContractSmart(env.PENTOS_CONTRACT, { config: {} })) as { epoch_secs: number }).epoch_secs;
   reader.disconnect();
   say(`contract epoch: ${EPOCH_SECS} s`);

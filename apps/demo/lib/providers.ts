@@ -6,6 +6,20 @@ export interface InjectedProvider {
   experimentalSuggestChain?(info: unknown): Promise<void>;
   getOfflineSigner(chainId: string): OfflineSigner;
   getKey?(chainId: string): Promise<{ bech32Address: string; name?: string }>;
+  /** Keplr-style sign options; preferNoSetFee keeps the fee the app computed */
+  defaultOptions?: { sign?: { preferNoSetFee?: boolean; preferNoSetMemo?: boolean } };
+}
+
+/**
+ * Keep the app's fee. Keplr otherwise re-prices with its own gas price step, which can land
+ * under ME Hub's flat 10000 umec floor and get the tx refused.
+ */
+export function keepAppFee(p: InjectedProvider): void {
+  try {
+    p.defaultOptions = { ...p.defaultOptions, sign: { ...p.defaultOptions?.sign, preferNoSetFee: true } };
+  } catch {
+    // a read-only provider object: the floor still applies when the wallet keeps our fee
+  }
 }
 
 export interface DetectedProvider {

@@ -28,7 +28,7 @@ export function parseScopes(input: string | readonly string[]): string[] {
   return uniq;
 }
 
-/** "0.1" MEC -> "100000" umec at 6 decimals. Empty means 0. */
+/** "0.1" MEC -> base units ("100000" at 6 decimals, "10000000" at 8). Empty means 0. */
 export function mecToUmec(display: string, decimals: number, field = 'amount'): string {
   const v = display.trim();
   if (v === '') return '0';

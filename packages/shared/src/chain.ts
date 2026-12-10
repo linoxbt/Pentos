@@ -11,7 +11,7 @@ export interface ChainConfig {
   rest: string;
   prefix: string;
   denom: string;
-  /** [CONFIRM] MEC decimals on the Hub: Cosmos default 6; one deployed app implies 8 */
+  /** MEC decimals: 8 on ME Hub (bank denom metadata: MEC exponent 8), 6 elsewhere */
   decimals: number;
   gasPrice: string;
   contract: string;
@@ -20,13 +20,22 @@ export interface ChainConfig {
 
 type Env = Record<string, string | undefined>;
 
+/**
+ * Default MEC decimals for a chain. ME Hub's bank metadata says 1 MEC = 10^8 umec
+ * (checked on mechain_400-1); local devnets use the Cosmos default of 6.
+ */
+export function defaultDecimals(chainId: string): number {
+  return /^mechain_/.test(chainId) ? 8 : 6;
+}
+
 export function chainFromEnv(env: Env = typeof process !== 'undefined' ? process.env : {}): ChainConfig {
-  const decimals = Number(env.PENTOS_MEC_DECIMALS ?? '6');
+  const chainId = env.PENTOS_CHAIN_ID ?? 'mechain_400-1';
+  const decimals = Number(env.PENTOS_MEC_DECIMALS || defaultDecimals(chainId));
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) {
     throw new Error(`PENTOS_MEC_DECIMALS must be an integer 0..18, got ${env.PENTOS_MEC_DECIMALS}`);
   }
   return {
-    chainId: env.PENTOS_CHAIN_ID ?? 'mechain_400-1',
+    chainId,
     rpc: env.PENTOS_RPC ?? '',
     ws: env.PENTOS_WS ?? '',
     rest: env.PENTOS_REST ?? '',

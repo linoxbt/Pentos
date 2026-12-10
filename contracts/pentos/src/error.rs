@@ -106,6 +106,23 @@ pub enum ContractError {
     #[error("EmptyBatch")]
     EmptyBatch,
 
+    /// VoidReport for an id that was never filed. Added in 0.4.0.
+    #[error("ReportNotFound")]
+    ReportNotFound,
+
+    /// VoidReport for a report that is already voided. Added in 0.4.0.
+    #[error("ReportVoided")]
+    ReportVoided,
+
+    /// AllowRebind for an address the admin never unbound from that DID. Added in 0.4.0.
+    #[error("NotUnbound")]
+    NotUnbound,
+
+    /// VerifyService with an `expect_*` pin that does not match the stored
+    /// service: the operator changed it after the admin checked. Added in 0.4.0.
+    #[error("ServiceChanged: {field}")]
+    ServiceChanged { field: String },
+
     /// `migrate` refused: state of another contract, or a downgrade.
     #[error("InvalidMigration: {reason}")]
     InvalidMigration { reason: String },

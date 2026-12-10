@@ -1,7 +1,7 @@
 import PQueue from 'p-queue';
 import { bech32 } from 'bech32';
 import { calculateFee, GasPrice, type StdFee } from '@cosmjs/stargate';
-import { parseContractError, payPayload, verifyPayload } from '@pentos/shared';
+import { parseContractError, payPayload, verifyPayload, floorFee } from '@pentos/shared';
 import type { AgentPrincipal, PayChain, PaySignedMsg } from './chain';
 import { DEFAULT_BUDGET, GasBudget, type BudgetLimits, type BudgetRefusal } from './budget';
 import { TimeoutError, withTimeout } from './timeout';
@@ -48,6 +48,8 @@ export interface RelayerOptions {
   contract: string;
   prefix: string;
   gasPrice: string;
+  /** flat fee floor in base units (ME Hub refuses fees under 10000 umec) */
+  minFee?: bigint;
   gasMultiplier?: number;
   /** max intents waiting behind one agent's mutex before 429 */
   maxQueuedPerAgent?: number;
@@ -187,7 +189,7 @@ export class Relayer {
   }
 
   fee(simulatedGas: number): StdFee {
-    return calculateFee(Math.ceil(simulatedGas * this.mult), this.price);
+    return floorFee(calculateFee(Math.ceil(simulatedGas * this.mult), this.price), this.o.minFee ?? 0n, this.price.denom);
   }
 
   /** Run one chain call with the RPC timeout; a hang becomes 504 chain_timeout (audit P2). */

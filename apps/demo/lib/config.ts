@@ -1,4 +1,4 @@
-import type { ChainConfig } from '@pentos/shared';
+import { defaultDecimals, minFeeFromEnv, type ChainConfig } from '@pentos/shared';
 import { explorerTxUrl } from './explorer';
 
 /**
@@ -8,6 +8,7 @@ import { explorerTxUrl } from './explorer';
 export interface ConsoleConfig {
   chain: ChainConfig;
   gasPrice: string;
+  minFee: bigint;
   attestorUrl: string;
   services: string[];
   explorerTx: string;
@@ -29,6 +30,7 @@ export function readConfig(e: Record<string, string | undefined> = {
   services: process.env.NEXT_PUBLIC_PENTOS_SERVICES,
   explorerTx: process.env.NEXT_PUBLIC_PENTOS_EXPLORER_TX,
   devSigner: process.env.NEXT_PUBLIC_PENTOS_DEV_SIGNER,
+  minFee: process.env.NEXT_PUBLIC_PENTOS_MIN_FEE,
 }): ConsoleConfig {
   const chainId = e.chainId || 'mechain_400-1';
   return {
@@ -39,12 +41,14 @@ export function readConfig(e: Record<string, string | undefined> = {
       rest: e.rest || '',
       prefix: e.prefix || 'me',
       denom: e.denom || 'umec',
-      decimals: Number(e.decimals || 6),
+      decimals: Number(e.decimals || defaultDecimals(chainId)),
       gasPrice: e.gasPrice || '0.02umec',
       contract: e.contract || '',
       explorerTxUrl: e.explorerTx || '',
     },
     gasPrice: e.gasPrice || '0.02umec',
+    /** flat fee floor in base units (ME Hub refuses fees under 10000 umec) */
+    minFee: minFeeFromEnv({ PENTOS_MIN_FEE: e.minFee }, chainId),
     attestorUrl: (e.attestorUrl || '').replace(/\/$/, ''),
     // empty = this same origin, which serves TicketDrop's gateway routes
     services: (e.services || (typeof window !== 'undefined' ? window.location.origin : ''))

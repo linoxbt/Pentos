@@ -146,3 +146,13 @@ describe('units and errors', () => {
     expect(parseContractError('out of gas')).toBeUndefined();
   });
 });
+
+describe('chainFromEnv decimals', () => {
+  it('defaults to 8 on ME Hub and 6 elsewhere; an explicit value wins', async () => {
+    const { chainFromEnv } = await import('../src/chain');
+    expect(chainFromEnv({}).decimals).toBe(8);
+    expect(chainFromEnv({ PENTOS_CHAIN_ID: 'pentos-devnet-1' }).decimals).toBe(6);
+    expect(chainFromEnv({ PENTOS_CHAIN_ID: 'mechain_400-1', PENTOS_MEC_DECIMALS: '' }).decimals).toBe(8);
+    expect(chainFromEnv({ PENTOS_MEC_DECIMALS: '6' }).decimals).toBe(6);
+  });
+});

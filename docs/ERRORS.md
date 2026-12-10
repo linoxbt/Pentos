@@ -84,7 +84,7 @@ Every `ContractError` variant in `contracts/pentos/src/error.rs`. The names are 
 |---|---|
 | <a id="Std"></a>`Std` | A CosmWasm standard error, e.g. an invalid address in `addr_validate`. Not a stable name |
 | <a id="Overflow"></a>`Overflow` | Arithmetic overflow in a balance or counter |
-| <a id="Unauthorized"></a>`Unauthorized` | The sender is not the admin (`VerifyService`, `UpdateConfig`, `ProposeAdmin`, `Unbind`), not the pending admin (`AcceptAdmin`), not the service operator (`UpdatePolicy`, `SubmitReceipt`, `Report`), or not the agent's owner (`UpdateAgent`, `RevokeAgent`) |
+| <a id="Unauthorized"></a>`Unauthorized` | The sender is not the admin (`VerifyService`, `UpdateConfig`, `ProposeAdmin`, `Unbind`, `VoidReport`, `AllowRebind`), not the pending admin (`AcceptAdmin`), not the service operator (`UpdatePolicy`, `SubmitReceipt`, `Report`), or not the agent's owner (`UpdateAgent`, `RevokeAgent`) |
 | <a id="InvalidSignature"></a>`InvalidSignature` | A signature is not 128 hex characters, does not verify, or is high-S (s > n/2). Covers the attestor's signature in `BindPrincipal` / `RefreshBinding`, the agent's in `PaySigned`, and each `RegisterAgents` entry's `sig`, which must be the agent key's signature over `pentos/reg/v1\|chain_id\|contract\|owner\|agent_pubkey` (see `signedNewAgent` in `@pentos/shared`) |
 | <a id="AttestationExpired"></a>`AttestationExpired` | The attestation's expiry is not in `(now, now + bind_ttl_max_secs]` |
 | <a id="DidAlreadyBound"></a>`DidAlreadyBound` | The DID belongs to another address whose binding is live or lapsed less than 1 day ago. After that grace day, a fresh attestation lets a new address take the DID; the old address is detached (its agents report `epoch`, its vault and bond stay withdrawable by it). The admin can also free a DID at once with `Unbind` |
@@ -113,4 +113,8 @@ Every `ContractError` variant in `contracts/pentos/src/error.rs`. The names are 
 | <a id="PipeInField"></a>`PipeInField` | A field contains `\|`, the payload separator (pubkeys, labels, scopes, service ids, URLs, hashes, `to`, signatures) |
 | <a id="NonPayable"></a>`NonPayable` | Funds were attached to a message other than `Deposit` or `PostBond`. Send it without funds |
 | <a id="EmptyBatch"></a>`EmptyBatch` | `RegisterAgents` with no agents (`BatchTooLarge` is only for more than 50) |
+| <a id="ReportNotFound"></a>`ReportNotFound` | `VoidReport` for an id that was never filed (0.4.0) |
+| <a id="ReportVoided"></a>`ReportVoided` | `VoidReport` for a report that is already voided (0.4.0) |
+| <a id="NotUnbound"></a>`NotUnbound` | `AllowRebind` for a (DID, address) the admin never unbound, or whose ban was already lifted (0.4.0) |
+| <a id="ServiceChanged"></a>`ServiceChanged` | `VerifyService` with an `expect_*` pin that does not match the stored service; `field` is `gateway_pubkey`, `url` or `policy_hash`. The operator changed the service after the admin checked it: check it again (0.4.0) |
 | <a id="InvalidMigration"></a>`InvalidMigration` | `migrate` refused: the stored cw2 name is not `crates.io:pentos`, its version cannot be parsed, or it is newer than the code |

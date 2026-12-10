@@ -1,3 +1,4 @@
+import { withMinFee, cometClient } from '@pentos/shared';
 import { SigningCosmWasmClient } from '@cosmjs/cosmwasm-stargate';
 import { DirectSecp256k1HdWallet, makeCosmoshubPath, type EncodeObject } from '@cosmjs/proto-signing';
 import { GasPrice, type StdFee } from '@cosmjs/stargate';
@@ -119,14 +120,17 @@ export class CosmJsPayChain implements PayChain {
     private readonly denom: string,
   ) {}
 
-  static async connect(c: { rpc: string; mnemonic: string; prefix: string; gasPrice: string; contract: string; chainId: string; denom: string }) {
+  static async connect(c: { rpc: string; mnemonic: string; prefix: string; gasPrice: string; minFee: bigint; contract: string; chainId: string; denom: string }) {
     const wallet = await DirectSecp256k1HdWallet.fromMnemonic(c.mnemonic, {
       prefix: c.prefix,
       hdPaths: [makeCosmoshubPath(0), makeCosmoshubPath(1)],
     });
     const [main, simAcc] = await wallet.getAccounts();
     const address = main!.address;
-    const client = await SigningCosmWasmClient.connectWithSigner(c.rpc, wallet, { gasPrice: GasPrice.fromString(c.gasPrice) });
+    const client = withMinFee(await SigningCosmWasmClient.createWithSigner(await cometClient(c.rpc), wallet, { gasPrice: GasPrice.fromString(c.gasPrice) }), {
+      gasPrice: c.gasPrice,
+      minFee: c.minFee,
+    });
     const chainId = await client.getChainId();
     if (chainId !== c.chainId) throw new Error(`RPC is on chain ${chainId}, expected ${c.chainId}`);
     // the simulator account must exist on-chain; create it once with 1 base unit

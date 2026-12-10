@@ -1,0 +1,21 @@
+{
+  "chain_id": "mechain_400-1",
+  "pentos": {
+    "code_id": 100,
+    "contract": "me1z6lp7ddyvdcufvm4rw2xe2ppsgctvymjrk0n6anprxchu0ult2kstwnk5j",
+    "admin": "me1j26p4zf7x98cmrvwph6lgxm9npqryfpnsa3m8s",
+    "instantiate_msg": {
+      "admin": "me1j26p4zf7x98cmrvwph6lgxm9npqryfpnsa3m8s",
+      "attestor_pubkey": "Ajrw5Bwy4evmr2Z96c2WKzdkVERSNYs+H/z16Oqzvrvx",
+      "denom": "umec",
+      "epoch_secs": 600,
+      "bind_ttl_max_secs": 604800,
+      "max_agents_per_principal": 100
+    },
+    "txs": {
+      "store": "3E54371A0417E25D4C0542F281D840E07BD219C4A6E19CD3075967807AF23C6E",
+      "instantiate": "5B634B045F68570C05080940C298BDEA5BE8BC9634C08DE5F143026E685CF4A6"
+    }
+  },
+  "updated_at": "2026-12-10T09:43:45.587Z"
+}

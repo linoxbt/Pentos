@@ -1,21 +1,84 @@
 # Testnet runbook (zero to live)
 
-Spec section 20, adapted to the scripts in this repository. None of this has run on the ME testnet yet: ME has not
-published a testnet RPC endpoint, and the live ME ID path (attestor against the ME Hub DID module) is untested against
-a real chain. Every step has been rehearsed on the local CosmWasm devnet (wasmd with ME Hub settings,
-[DEVNET.md](DEVNET.md)); on ME Hub only the endpoints, keys and the DID source change.
+Spec section 20, adapted to the scripts in this repository. Every step has been rehearsed on the local CosmWasm
+devnet (wasmd with ME Hub settings, [DEVNET.md](DEVNET.md)); on ME Hub only the endpoints, keys and the DID source
+change.
 
-## 0. Before you start
+## Live deployment (ME Hub testnet, 2026-12-10)
 
-Confirm in the ME Discord (spec 26): the public RPC and websocket endpoints, the explorer tx URL, MEC
-decimals (6 assumed), and whether the DID module has a REST query the attestor can call. Once there is a REST
-endpoint, check the DID module's answers for a real ME Pass address before anything else:
+| | |
+|---|---|
+| Contract | `me1z6lp7ddyvdcufvm4rw2xe2ppsgctvymjrk0n6anprxchu0ult2kstwnk5j` (0.4.0, code 100, admin = deployer `me1j26p4zf7x98cmrvwph6lgxm9npqryfpnsa3m8s`) |
+| Service | `ticketdrop`, registered and verified (pinned), operator `me16hcyq452vau6x62auxa53e3peqg83wjrvpkuwu` |
+| Attestor | `https://attestor-production-5ed7e712.up.railway.app` (Railway project **pentos**) |
+| Relayer | `https://relayer-production-77076a56.up.railway.app` (`/v1/status` shows its balance), `me1g0zwytrxqkkjx4p7c0zfkqu4r734kxp6sce6cl` |
+| Redis | Railway project **pentos**, reached by the web app through the TCP proxy |
+| Web app | `https://pentos-app.netlify.app` (console, TicketDrop gateway, `/live`) |
+
+Every tx hash is in [`deployments/testnet.json`](../deployments/testnet.json). The deployer (contract admin) and
+operator mnemonics, the demo admin token and the Redis password are kept as Railway project variables
+(`KEEP_*`) that no service reads; the relayer key and the attestor key are on their services.
+
+### Two ME Hub behaviours the code handles
+
+- **Fee floor.** The Hub refuses any fee under a flat 10000 umec, whatever the gas
+  (`fee must greater than or equal 10000umec`). Every signer goes through `withMinFee` (`@pentos/shared` fee.ts);
+  `PENTOS_MIN_FEE` overrides the floor. The console tells Keplr-style wallets to keep the app's fee.
+- **POST outages.** The public RPC's load balancer has answered every JSON-RPC POST with 503 while GET worked.
+  Every client is built with `cometClient(rpc)` (`@pentos/shared` rpc.ts), which retries such a request as a
+  CometBFT URI (GET) request. A wasm upload is too big for a URL; if one fails after the store went through,
+  `pnpm chain:deploy -- --wasm <file> --code-id <N> --store-tx <hash>` instantiates the code already on chain.
+
+### Test it yourself
 
 ```bash
-pnpm --filter @pentos/attestor probe:meid me1... --rest https://<lcd>
+# 1. Does an address have an ME ID? (read-only)
+pnpm --filter @pentos/attestor probe:meid me1... --rest https://beta-hub-1317.explorer-testnet.me
+# 2. Will the hosted attestor sign for it? (the signature is only usable by that address's wallet)
+curl -X POST https://attestor-production-5ed7e712.up.railway.app/v1/attest \
+  -H 'content-type: application/json' -d '{"address":"me1..."}'
+# 3. Full flow: open https://pentos-app.netlify.app/console with ME Pass or Keplr on an ME ID address,
+#    bind, register agents, set a cap, deposit, then revoke.
 ```
 
-It prints the raw responses, the parsed result and the attestor's decision. Read-only; it signs nothing.
+An address without an ME ID gets `404 no_me_id`; a holder gets an attestation the contract accepts.
+
+## 0. ME Hub testnet facts (checked live on 2026-12-10)
+
+| | |
+|---|---|
+| Chain ID | `mechain_400-1` (app `med`, CometBFT 0.37.5) |
+| RPC | `https://beta-hub-26657.explorer-testnet.me` |
+| Websocket | `wss://beta-hub-26657.explorer-testnet.me/websocket` |
+| REST (LCD) | `https://beta-hub-1317.explorer-testnet.me` |
+| Explorer | `https://www.explorer-testnet.me`, a transaction is `/en-US/transactions/<HASH>` |
+| Faucet | `https://www.mec.me/en-US/faucet` (captcha, a small daily amount per address) |
+| Denom | `umec`, **8 decimals** (1 MEC = 10^8 umec, from `/cosmos/bank/v1beta1/denoms_metadata`) |
+| Gas price | `0.02umec` (the node's `minimum_gas_price`) |
+| Wasm upload | open to everybody |
+| Address prefix | `me` |
+
+`PENTOS_MEC_DECIMALS` defaults to 8 on `mechain_*` chain IDs and 6 elsewhere.
+
+### The ME ID (DID) module
+
+The attestor reads `GET {REST}/metaearth/did/did?address=me1...`. A holder answers 200 with
+`{"info":{"did","address","pubkey","status":"DID_STATUS_ACTIVE","regionId","kycLevel":"KYC_LEVEL_ONE","sub_account"}}`;
+an address without an ME ID answers HTTP 500 `{"code":2,"message":"codespace did code 111: DID not found"}`, which
+the attestor treats as "no ME ID", not as an outage. The sub-account route is
+`/metaearth/kyc/QuerySubAccountDidResponse?sub_account=`. ME ID holders get one through ME Pass KYC (the chain
+records it as `/metaearth.kyc.MsgApprove`).
+
+Check any address yourself (read-only, signs nothing):
+
+```bash
+pnpm --filter @pentos/attestor probe:meid me1... --rest https://beta-hub-1317.explorer-testnet.me
+# or straight from the chain:
+curl "https://beta-hub-1317.explorer-testnet.me/metaearth/did/did?address=me1..."
+```
+
+Checked: `me1h2kll3avveklq9fra6kd9v72vmm59835502j6r` (a real holder) gets a signed attestation from the hosted
+attestor, `me19tzu5usn9jvywzzjnfe39qyh5x379tdae8me4u` (no ME ID) gets 404 `no_me_id`.
 
 ## 1. Accounts and wallets
 
@@ -65,6 +128,12 @@ so choose it before deploying), `bind_ttl_max_secs 604800`, `max_agents_per_prin
 
 Every variable below is in `.env.example` with its default.
 
+Both services have a Dockerfile (`services/attestor/Dockerfile`, `services/relayer/Dockerfile`, build context = the
+repository root) and a `/healthz` health check. The hosted project is **pentos** on Railway: Redis plus the two
+services, with the chain settings as shared variables (`PENTOS_CHAIN_ID`, `PENTOS_RPC`, `PENTOS_REST`,
+`PENTOS_MEC_DECIMALS=8`, `PENTOS_GAS_PRICE`, `NODE_ENV=production`, `TRUST_PROXY=1`). The web app on Netlify reaches
+Redis through Railway's TCP proxy (`REDIS_URL`).
+
 | Service | Start | Variables |
 |---|---|---|
 | attestor | `pnpm --filter @pentos/attestor start` | `ATTESTOR_PRIVATE_KEY`, `PENTOS_CHAIN_ID`, `PENTOS_CONTRACT`, `PENTOS_REST`, `PENTOS_PREFIX`, `PENTOS_DID_SOURCE=rest` (the stub refuses `mechain_*` chain IDs), `ATTESTOR_ALLOWED_DID_STATUSES`, `ATTESTOR_MIN_KYC_LEVEL`, `ATTESTOR_SUBACCOUNT_LOOKUP`, `ATTESTOR_TTL_SECS`, `ATTESTOR_CORS_ORIGINS` (required with `NODE_ENV=production`), `ATTESTOR_RATE_IP`, `ATTESTOR_RATE_ADDRESS`, `ATTESTOR_TRUST_PROXY` (proxy hop count), `HOST`, `PORT` (8787), `LOG_LEVEL` |
@@ -86,7 +155,8 @@ This hashes `policy.json`, sends `RegisterService` from the operator (or `Update
 URL changed), and prints the service id and policy hash. The URL must be `https://` (the contract accepts `http://`
 only for `localhost` / `127.0.0.1`), and agents refuse to sign for a service whose registered URL has a different
 origin from the one they call. The admin then marks it verified so reports count toward reputation: add `--verify`
-when the admin key is in `.env` as `DEPLOYER_MNEMONIC`.
+when the admin key is in `.env` as `ADMIN_MNEMONIC` or `DEPLOYER_MNEMONIC`. The verify is pinned to the gateway key,
+URL and policy hash just registered, so it fails with `ServiceChanged` if the operator changed any of them in between.
 
 ## 7. The web app (Netlify)
 
@@ -158,3 +228,27 @@ the attestor (`PENTOS_ATTESTOR_URL`) only if they are not bound. A counted repor
 reputation for good, so only run 1 files the report, and before run 1 the script checks that the human's
 reputation covers all runs (`min_reputation` + 100 + 20 per kill switch). On the devnet it signs local attestations
 with `ATTESTOR_PRIVATE_KEY`.
+
+## 10. Admin tools
+
+The contract admin (the deployer, unless you moved it with `ProposeAdmin` / `AcceptAdmin`) fixes mistakes with
+`pnpm admin`. It signs with `ADMIN_MNEMONIC`, else `DEPLOYER_MNEMONIC`, from the env file `PENTOS_ENV_FILE` points at,
+and prints the tx hash and the `wasm-*` events.
+
+```bash
+export PENTOS_ENV_FILE=.env.testnet
+pnpm admin report 12                       # read report 12 (DID, counted, voided)
+pnpm admin void-report 12                  # undo it; a counted report gives its strike back
+pnpm admin verify-service ticketdrop-demo  # verify the service as it is right now (pinned)
+pnpm admin verify-service ticketdrop-demo --unverify
+pnpm admin unbind <did_hash>               # free a DID after a squat (attestor key leak)
+pnpm admin allow-rebind <did_hash> <me1...>  # undo an Unbind for that address
+```
+
+- **A wrongful report.** Read it with `report`, then `void-report`. The human's `reports_against` goes down by one
+  if that report counted (`uncounted=true` in `wasm-report_void`); voiding an uncounted report changes nothing.
+- **A front-run verification.** `verify-service` reads the service, prints it, and sends `VerifyService` pinned to
+  what it printed. If the operator changes the gateway key, URL or policy hash before the tx lands, it fails with
+  `ServiceChanged` and nothing is verified. Look at the service again before retrying.
+- **An Unbind by mistake.** `allow-rebind <did_hash> <address>` lifts the ban; the address then binds again with a
+  fresh attestation from the attestor. It does not give the DID back by itself.

@@ -1,18 +1,4 @@
-import {
-  GATEWAY_ERRORS,
-  PENTOS_HEADERS,
-  bodyHashHex,
-  generateKey,
-  payPayload,
-  pubkeyFromPrivate,
-  randomNonceHex,
-  requestPayload,
-  signPayload,
-  type AgentView,
-  type Discovery,
-  type GatewayErrorCode,
-  type ServiceView,
-} from '@pentos/shared';
+import { GATEWAY_ERRORS, PENTOS_HEADERS, bodyHashHex, generateKey, payPayload, pubkeyFromPrivate, randomNonceHex, requestPayload, signPayload, type AgentView, type Discovery, type GatewayErrorCode, type ServiceView, cometClient } from '@pentos/shared';
 import type { CosmWasmClient } from '@cosmjs/cosmwasm-stargate';
 
 export type { AgentView, ServiceView, Discovery as PentosDiscovery };
@@ -235,7 +221,7 @@ export class PentosAgent {
     const { rpc, contract } = this.chainConfig();
     if (!rpc || !contract) throw new Error(`${what} needs opts.rpc and opts.contract (or PENTOS_RPC / PENTOS_CONTRACT)`);
     if (!this.#client) {
-      const p = import('@cosmjs/cosmwasm-stargate').then(({ CosmWasmClient }) => CosmWasmClient.connect(rpc));
+      const p = import('@cosmjs/cosmwasm-stargate').then(({ CosmWasmClient }) => cometClient(rpc).then((c) => CosmWasmClient.create(c)));
       p.catch(() => {
         if (this.#client === p) this.#client = undefined;
       });

@@ -73,7 +73,20 @@ export type ExecuteMsg =
         humans: number;
       };
     }
-  | { verify_service: { service_id: string; verified: boolean } }
+  | {
+      /** admin only. The expect_* pins (0.4.0) refuse with ServiceChanged if the service changed since the admin checked it. */
+      verify_service: {
+        service_id: string;
+        verified: boolean;
+        expect_gateway_pubkey?: string | null;
+        expect_url?: string | null;
+        expect_policy_hash?: string | null;
+      };
+    }
+  /** admin only (0.4.0): undo a report; a counted one gives its strike back */
+  | { void_report: { id: number } }
+  /** admin only (0.4.0): lift the ban Unbind put on (did_hash, addr) */
+  | { allow_rebind: { did_hash: string; addr: string } }
   | { report: { service_id: string; agent_pubkey: string; evidence_hash: string } }
   | { post_bond: Record<string, never> }
   | { withdraw_bond: { amount: Uint128 } }
@@ -104,7 +117,9 @@ export type QueryMsg =
   | { vault: { owner: string } }
   | { service: { service_id: string } }
   | { receipt: { service_id: string; epoch: number } }
-  | { reputation: { owner: string } };
+  | { reputation: { owner: string } }
+  /** 0.4.0 */
+  | { report: { id: number } };
 
 export interface ConfigResponse {
   admin: string;
@@ -168,6 +183,21 @@ export interface ServiceView {
   verified: boolean;
 }
 
+/** A stored abuse report (QueryMsg report, 0.4.0). */
+export interface ReportView {
+  service_id: string;
+  agent: string;
+  owner: string;
+  evidence_hash: string;
+  /** nanoseconds since epoch, as a string (cosmwasm Timestamp) */
+  at: string;
+  /** empty on reports filed before 0.4.0 */
+  did_hash: string;
+  /** null on reports filed before 0.4.0 */
+  counted: boolean | null;
+  voided: boolean;
+}
+
 export interface ReceiptView {
   merkle_root: string;
   total_units: number;
@@ -216,6 +246,10 @@ export const CONTRACT_ERRORS = [
   'EmptyBatch',
   'InvalidMigration',
   'DidUnbound',
+  'ReportNotFound',
+  'ReportVoided',
+  'NotUnbound',
+  'ServiceChanged',
 ] as const;
 export type ContractErrorName = (typeof CONTRACT_ERRORS)[number];
 

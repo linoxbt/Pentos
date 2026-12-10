@@ -28,7 +28,8 @@
     "devnet:deploy": "PENTOS_ENV_FILE=.env.devnet tsx scripts/deploy.ts pentos",
     "e2e": "pnpm --workspace-concurrency=1 -r --if-present e2e",
     "service:register": "tsx scripts/register-service.ts",
-    "devnet:service": "PENTOS_ENV_FILE=.env.devnet tsx scripts/register-service.ts --verify"
+    "devnet:service": "PENTOS_ENV_FILE=.env.devnet tsx scripts/register-service.ts --verify",
+    "admin": "tsx scripts/admin.ts"
   },
   "devDependencies": {
     "@cosmjs/cosmwasm-stargate": "^0.38.1",

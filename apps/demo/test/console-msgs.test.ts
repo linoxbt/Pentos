@@ -178,6 +178,9 @@ describe('wallet detection and config', () => {
   it('never enables the mnemonic signer on ME Hub', () => {
     expect(readConfig({ chainId: 'mechain_400-1', devSigner: '1' }).devSigner).toBe(false);
     expect(readConfig({ chainId: 'pentos-devnet-1', devSigner: '1' }).devSigner).toBe(true);
+    expect(readConfig({ chainId: 'mechain_400-1' }).chain.decimals).toBe(8);
+    expect(readConfig({ chainId: 'pentos-devnet-1' }).chain.decimals).toBe(6);
+    expect(readConfig({ chainId: 'mechain_400-1', decimals: '6' }).chain.decimals).toBe(6);
     expect(readConfig({}).chain.chainId).toBe('mechain_400-1');
     const c = readConfig({ services: 'http://a:3000/, http://b ', explorerTx: 'https://x/tx/{hash}' });
     expect(c.services).toEqual(['http://a:3000', 'http://b']);

@@ -5,7 +5,7 @@ import type { OfflineSigner } from '@cosmjs/proto-signing';
 import { keplrChainInfo } from '@pentos/shared';
 import { config } from './config';
 import { signingClient } from './chain';
-import { detectProviders, type DetectedProvider } from './providers';
+import { detectProviders, keepAppFee, type DetectedProvider } from './providers';
 
 export type WalletKind = 'mepass' | 'keplr' | 'leap' | 'dev';
 
@@ -81,6 +81,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       setError(null);
       try {
         if (p.provider.experimentalSuggestChain) await p.provider.experimentalSuggestChain(keplrChainInfo(config.chain));
+        keepAppFee(p.provider);
         await p.provider.enable(config.chain.chainId);
         last.current = p;
         await attach(p.provider.getOfflineSigner(config.chain.chainId), p.id, p.name);

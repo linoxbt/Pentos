@@ -46,5 +46,11 @@ describe('registration proof (shared with cargo test)', () => {
     expect(parseContractError('NonPayable: execute wasm contract failed')).toBe('NonPayable');
     expect(parseContractError('EmptyBatch: execute wasm contract failed')).toBe('EmptyBatch');
     expect(parseContractError('InvalidMigration: downgrade from 9.0.0 to 0.2.0')).toBe('InvalidMigration');
+    expect(parseContractError('ReportNotFound: execute wasm contract failed')).toBe('ReportNotFound');
+    expect(parseContractError('ReportVoided: execute wasm contract failed')).toBe('ReportVoided');
+    expect(parseContractError('NotUnbound: execute wasm contract failed')).toBe('NotUnbound');
+    expect(parseContractError('ServiceChanged: url: execute wasm contract failed')).toBe('ServiceChanged');
+    // DidUnbound is not mistaken for NotUnbound, nor the other way round
+    expect(parseContractError('DidUnbound: execute wasm contract failed')).toBe('DidUnbound');
   });
 });

@@ -9,8 +9,7 @@ import {
   type GatewayError,
   type GatewayErrorCode,
   type Policy,
-  type ServiceView,
-} from '@pentos/shared';
+  type ServiceView, defaultMinFee } from '@pentos/shared';
 import {
   compileRoutes,
   findRoute,
@@ -391,7 +390,12 @@ export class PentosGuard {
       else {
         if (!this.opts.chain?.rpc || !this.opts.contract) throw new Error('operator needs chain.rpc and contract');
         writer = await withTimeout(
-          CosmWasmChainWriter.connect({ ...(op as OperatorConfig), rpc: this.opts.chain.rpc, contract: this.opts.contract }),
+          CosmWasmChainWriter.connect({
+            ...(op as OperatorConfig),
+            minFee: (op as OperatorConfig).minFee ?? defaultMinFee(this.opts.chain.chainId),
+            rpc: this.opts.chain.rpc,
+            contract: this.opts.contract,
+          }),
           30_000,
           'operator connect',
         );

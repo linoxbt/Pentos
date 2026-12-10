@@ -62,11 +62,11 @@ kill switch stops all 50. `/live` shows it in split screen.
 
 ## What is still blocked on ME Hub
 
-Everything has run end to end on a local CosmWasm devnet (wasmd with ME Hub settings: `wasmd` 0.43,
-wasmvm 1.4, prefix `me`). Nothing has run on the ME testnet: ME has not published an RPC endpoint.
-Moving to `mechain_400-1` needs: the public RPC, REST and websocket endpoints, funded deployer, relayer
-and operator keys, two humans with real ME IDs for the e2e (`HUMAN_MNEMONIC`, `HUMAN2_MNEMONIC`), a check
-that the attestor's DID module lookup works against the real chain (it is untested; check with
-`pnpm --filter @pentos/attestor probe:meid`), and confirmation of MEC decimals. The hosted site also
-needs a chain, attestor, relayer and Redis (Upstash) before its chain actions work. The steps are in
-[RUNBOOK.md](RUNBOOK.md).
+Pentos 0.4.0 is deployed on `mechain_400-1` (contract
+`me1z6lp7ddyvdcufvm4rw2xe2ppsgctvymjrk0n6anprxchu0ult2kstwnk5j`), TicketDrop is registered and verified there, and
+the attestor, relayer and Redis are hosted on Railway behind https://pentos-app.netlify.app (see
+[RUNBOOK.md](RUNBOOK.md#live-deployment-me-hub-testnet-2026-12-10)). The hosted attestor signs for real ME ID
+holders and refuses other addresses, and the live gateway checks agents against the testnet contract.
+
+Still open: the recorded runs (Mode A/B, pay, kill switch) are devnet runs. A testnet run needs two humans with real
+ME IDs (`HUMAN_MNEMONIC`, `HUMAN2_MNEMONIC`) to bind and register agents; only ME Pass KYC gives an address an ME ID.

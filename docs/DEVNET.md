@@ -41,7 +41,7 @@ For fresh humans in every e2e run, blank both: `HUMAN_MNEMONIC= HUMAN2_MNEMONIC=
 - **No DID module.** The attestor runs with `PENTOS_DID_SOURCE=stub` and `PENTOS_DID_STUB=1` on the devnet only; it refuses the stub on any `mechain_*` chain ID or without the flag. Against ME Hub it must use the real ME ID lookup, which has not been tried against a real chain yet.
 - **Chain ID** is `pentos-devnet-1`. Signed payloads include the chain ID, so devnet signatures never verify on the testnet.
 - **Receipt epochs** are 30 s (`PENTOS_EPOCH_SECS=30`) so the e2e can post a receipt within a run; the default is 600 s.
-- **Decimals:** the devnet uses 6. Confirm ME Hub's value and set `PENTOS_MEC_DECIMALS`.
+- **Decimals:** the devnet uses 6; ME Hub uses 8. `PENTOS_MEC_DECIMALS` defaults by chain ID.
 
 ## Measured on the devnet (pentos v0.2.0, raw 1.78 build, code ID 4)
 
