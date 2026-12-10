@@ -18,7 +18,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SigningCosmWasmClient } from '@cosmjs/cosmwasm-stargate';
 import { DirectSecp256k1HdWallet } from '@cosmjs/proto-signing';
 import { GasPrice } from '@cosmjs/stargate';
-import { parseContractError, type ExecuteMsg, type ReportView, type ServiceView } from '@pentos/shared';
+import { parseContractError, type ExecuteMsg, type ReportView, type ServiceView, withMinFee, minFeeFromEnv, cometClient } from '@pentos/shared';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -78,7 +78,7 @@ async function main() {
 
   if (command.kind === 'query') {
     const { CosmWasmClient } = await import('@cosmjs/cosmwasm-stargate');
-    const client = await CosmWasmClient.connect(rpc);
+    const client = await CosmWasmClient.create(await cometClient(rpc));
     try {
       const r = (await client.queryContractSmart(contract, command.msg)) as ReportView | null;
       console.log(JSON.stringify(r, null, 2));
@@ -93,8 +93,10 @@ async function main() {
   if (!mnemonic) throw new Error('ADMIN_MNEMONIC (or DEPLOYER_MNEMONIC) is not set');
   const wallet = await DirectSecp256k1HdWallet.fromMnemonic(mnemonic, { prefix: process.env.PENTOS_PREFIX ?? 'me' });
   const [acct] = await wallet.getAccounts();
-  const client = await SigningCosmWasmClient.connectWithSigner(rpc, wallet, {
-    gasPrice: GasPrice.fromString(process.env.PENTOS_GAS_PRICE ?? '0.02umec'),
+  const gasPrice = process.env.PENTOS_GAS_PRICE ?? '0.02umec';
+  const client = withMinFee(await SigningCosmWasmClient.createWithSigner(await cometClient(rpc), wallet, { gasPrice: GasPrice.fromString(gasPrice) }), {
+    gasPrice,
+    minFee: minFeeFromEnv(process.env),
   });
   try {
     let msg: ExecuteMsg;

@@ -13,13 +13,15 @@ import {
   type ReputationView,
   type ServiceView,
   type SpendResponse,
+  withMinFee,
+  cometClient,
 } from '@pentos/shared';
 import { config } from './config';
 
 let reader: Promise<CosmWasmClient> | null = null;
 export function queryClient(): Promise<CosmWasmClient> {
   if (!config.chain.rpc) return Promise.reject(new Error('NEXT_PUBLIC_PENTOS_RPC is not set'));
-  reader ??= CosmWasmClient.connect(config.chain.rpc).catch((e) => {
+  reader ??= cometClient(config.chain.rpc).then((c) => CosmWasmClient.create(c)).catch((e) => {
     reader = null;
     throw e;
   });
@@ -165,7 +167,9 @@ export function explainTxError(e: unknown): TxError {
 
 export async function signingClient(signer: OfflineSigner): Promise<SigningCosmWasmClient> {
   if (!config.chain.rpc) throw new Error('NEXT_PUBLIC_PENTOS_RPC is not set');
-  return SigningCosmWasmClient.connectWithSigner(config.chain.rpc, signer, { gasPrice: GasPrice.fromString(config.gasPrice) });
+  const client = await SigningCosmWasmClient.createWithSigner(await cometClient(config.chain.rpc), signer, { gasPrice: GasPrice.fromString(config.gasPrice) });
+  // ME Hub refuses any fee under a flat 10000 umec, whatever the gas
+  return withMinFee(client, { gasPrice: config.gasPrice, minFee: config.minFee });
 }
 
 /** Execute on the Pentos contract. Gas = simulated x 1.5 (ME SDK fee policy). */

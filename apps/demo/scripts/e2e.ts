@@ -18,6 +18,7 @@
  *   scraping x3 files a counted Report (500 -> 400; -100 for reused humans); the epoch receipt includes the
  *   human and the proof verifies on-chain; RevokeAll refuses all 50 agents in < 5 s.
  */
+import { cometClient } from '@pentos/shared';
 import { CosmWasmClient } from '@cosmjs/cosmwasm-stargate';
 import { config as loadEnv } from 'dotenv';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -299,7 +300,7 @@ async function checkReputationBudget(policy: Policy) {
 
 async function main() {
   mkdirSync(SHOTS, { recursive: true });
-  const reader = await CosmWasmClient.connect(env.PENTOS_RPC);
+  const reader = await CosmWasmClient.create(await cometClient(env.PENTOS_RPC));
   EPOCH_SECS = ((await reader.queryContractSmart(env.PENTOS_CONTRACT, { config: {} })) as { epoch_secs: number }).epoch_secs;
   reader.disconnect();
   say(`contract epoch: ${EPOCH_SECS} s`);

@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SigningCosmWasmClient } from '@cosmjs/cosmwasm-stargate';
 import { DirectSecp256k1HdWallet } from '@cosmjs/proto-signing';
 import { GasPrice } from '@cosmjs/stargate';
-import { bytesToHex, type ExecuteMsg, type Policy, type ServiceView } from '@pentos/shared';
+import { bytesToHex, type ExecuteMsg, type Policy, type ServiceView, withMinFee, minFeeFromEnv, cometClient } from '@pentos/shared';
 import { policyHash, validatePolicy } from '@pentos/gateway';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -60,7 +60,10 @@ export function verifyServiceMsg(serviceId: string, expect: { gatewayPubkey: str
 async function signer(mnemonic: string, o: RegisterServiceOpts) {
   const wallet = await DirectSecp256k1HdWallet.fromMnemonic(mnemonic, { prefix: o.prefix });
   const [acct] = await wallet.getAccounts();
-  const client = await SigningCosmWasmClient.connectWithSigner(o.rpc, wallet, { gasPrice: GasPrice.fromString(o.gasPrice) });
+  const client = withMinFee(await SigningCosmWasmClient.createWithSigner(await cometClient(o.rpc), wallet, { gasPrice: GasPrice.fromString(o.gasPrice) }), {
+    gasPrice: o.gasPrice,
+    minFee: minFeeFromEnv(process.env),
+  });
   return { client, address: acct!.address, pubkeyHex: bytesToHex(acct!.pubkey) };
 }
 

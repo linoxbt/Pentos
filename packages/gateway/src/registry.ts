@@ -66,19 +66,10 @@ export class CosmWasmChainReader implements ChainReader {
     this.timeoutMs = opts.timeoutMs ?? 5000;
   }
 
-  /**
-   * Same version detection as connectComet(), but over HttpClient(rpc, timeout)
-   * so that every RPC request has an HTTP timeout.
-   */
+  /** Version-detected like connectComet(), with an HTTP timeout and the websocket fallback (see @pentos/shared rpc.ts). */
   private async connect(): Promise<QueryClient> {
-    const [{ CosmWasmClient }, rpc] = await Promise.all([import('@cosmjs/cosmwasm-stargate'), import('@cosmjs/tendermint-rpc')]);
-    const http = () => new rpc.HttpClient(this.rpc, this.timeoutMs);
-    const tm37 = rpc.Tendermint37Client.create(http());
-    const version = (await tm37.status()).nodeInfo.version;
-    let comet: import('@cosmjs/tendermint-rpc').CometClient = tm37;
-    if (version.startsWith('0.38.')) comet = rpc.Comet38Client.create(http());
-    else if (version.startsWith('1.')) comet = rpc.Comet1Client.create(http());
-    return CosmWasmClient.create(comet);
+    const [{ CosmWasmClient }, { cometClient }] = await Promise.all([import('@cosmjs/cosmwasm-stargate'), import('@pentos/shared')]);
+    return CosmWasmClient.create(await cometClient(this.rpc, { timeoutMs: this.timeoutMs }));
   }
 
   private q<T>(msg: unknown): Promise<T> {

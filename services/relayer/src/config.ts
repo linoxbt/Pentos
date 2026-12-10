@@ -1,5 +1,5 @@
 import { GasPrice } from '@cosmjs/stargate';
-import { defaultDecimals } from '@pentos/shared';
+import { defaultDecimals, minFeeFromEnv, toBaseUnits } from '@pentos/shared';
 import { DEFAULT_BUDGET, type BudgetLimits } from './budget';
 
 export interface RelayerConfig {
@@ -10,6 +10,8 @@ export interface RelayerConfig {
   denom: string;
   decimals: number;
   gasPrice: string;
+  /** flat fee floor in base units (ME Hub: 10000) */
+  minFee: bigint;
   /** fee = simulated gas x this x gas price (ME SDK policy: 1.5) */
   gasMultiplier: number;
   mnemonic: string;
@@ -80,6 +82,17 @@ function float(env: Record<string, string | undefined>, k: string, def: number, 
   return n;
 }
 
+/** A MEC amount from env (display units, e.g. "0.5"), in base units. */
+function mecAmount(env: Record<string, string | undefined>, k: string, def: bigint, decimals: number): bigint {
+  const raw = env[k];
+  if (raw === undefined || raw === '') return def;
+  try {
+    return toBaseUnits(raw, decimals);
+  } catch {
+    throw new Error(`${k} must be a MEC amount like 0.5`);
+  }
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): RelayerConfig {
   const need = (k: string) => {
     const v = env[k];
@@ -101,6 +114,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     denom: env.PENTOS_DENOM ?? 'umec',
     decimals,
     gasPrice,
+    minFee: minFeeFromEnv(env),
     gasMultiplier: float(env, 'RELAYER_GAS_MULTIPLIER', 1.5, 1, 5),
     mnemonic: need('RELAYER_MNEMONIC'),
     host: env.HOST ?? '0.0.0.0',
@@ -121,8 +135,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     },
     minAmount: BigInt(minAmountRaw),
     allowSelfPay: env.RELAYER_ALLOW_SELF_PAY === '1' || env.RELAYER_ALLOW_SELF_PAY === 'true',
-    alertBelow: one,
-    keepAbove: 5n * one,
+    alertBelow: mecAmount(env, 'RELAYER_ALERT_BELOW_MEC', one, decimals),
+    keepAbove: mecAmount(env, 'RELAYER_KEEP_ABOVE_MEC', 5n * one, decimals),
     txTimeoutMs: int(env, 'RELAYER_TX_TIMEOUT_MS', 30_000, 1),
     rpcTimeoutMs: int(env, 'RELAYER_RPC_TIMEOUT_MS', 10_000, 1),
     balanceCheckMs: int(env, 'RELAYER_BALANCE_CHECK_MS', 60_000, 1_000),

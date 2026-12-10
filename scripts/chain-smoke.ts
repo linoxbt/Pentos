@@ -15,19 +15,7 @@ import { resolve } from 'node:path';
 import { SigningCosmWasmClient } from '@cosmjs/cosmwasm-stargate';
 import { DirectSecp256k1HdWallet } from '@cosmjs/proto-signing';
 import { GasPrice } from '@cosmjs/stargate';
-import {
-  bindPayload,
-  chainFromEnv,
-  didHash,
-  generateKey,
-  parseContractError,
-  payPayload,
-  requireEndpoints,
-  signedNewAgent,
-  signPayload,
-  type AgentView,
-  type NewAgent,
-} from '@pentos/shared';
+import { bindPayload, chainFromEnv, didHash, generateKey, parseContractError, payPayload, requireEndpoints, signedNewAgent, signPayload, type AgentView, type NewAgent, withMinFee, minFeeFromEnv, cometClient } from '@pentos/shared';
 
 loadEnv({ path: resolve(process.env.PENTOS_ENV_FILE ?? '.env') });
 
@@ -45,8 +33,9 @@ async function main() {
   const human = (await wallet.getAccounts())[0]!.address;
   const relayer = (await relayerWallet.getAccounts())[0]!.address;
   const opts = { gasPrice: GasPrice.fromString(cfg.gasPrice) };
-  const client = await SigningCosmWasmClient.connectWithSigner(cfg.rpc, wallet, opts);
-  const relayerClient = await SigningCosmWasmClient.connectWithSigner(cfg.rpc, relayerWallet, opts);
+  const floor = { gasPrice: cfg.gasPrice, minFee: minFeeFromEnv(process.env, cfg.chainId) };
+  const client = withMinFee(await SigningCosmWasmClient.createWithSigner(await cometClient(cfg.rpc), wallet, opts), floor);
+  const relayerClient = withMinFee(await SigningCosmWasmClient.createWithSigner(await cometClient(cfg.rpc), relayerWallet, opts), floor);
   const chainId = await client.getChainId();
   const merchant = process.env.MERCHANT_ADDRESS ?? relayer;
   const c = cfg.contract;

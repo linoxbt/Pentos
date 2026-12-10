@@ -13,7 +13,7 @@ import { PentosAgent, PentosError } from '@pentos/agent';
 import { verifyProof } from '@pentos/gateway';
 import { agentsFileProblem, agentViewProblem } from './run-env';
 import { explorerTxUrl } from '../lib/explorer';
-import { chainFromEnv, toBaseUnits } from '@pentos/shared';
+import { chainFromEnv, cometClient, minFeeFromEnv, toBaseUnits, withMinFee } from '@pentos/shared';
 import {
   bindPayload,
   didHash,
@@ -57,7 +57,10 @@ export interface Human {
 export async function humanFrom(env: Env, mnemonic: string): Promise<Human> {
   const w = await DirectSecp256k1HdWallet.fromMnemonic(mnemonic, { prefix: env.PENTOS_PREFIX });
   const [acct] = await w.getAccounts();
-  const client = await SigningCosmWasmClient.connectWithSigner(env.PENTOS_RPC, w, { gasPrice: GasPrice.fromString(env.PENTOS_GAS_PRICE) });
+  const client = withMinFee(await SigningCosmWasmClient.createWithSigner(await cometClient(env.PENTOS_RPC), w, { gasPrice: GasPrice.fromString(env.PENTOS_GAS_PRICE) }), {
+    gasPrice: env.PENTOS_GAS_PRICE,
+    minFee: minFeeFromEnv(env as unknown as Record<string, string | undefined>),
+  });
   const p = (await client.queryContractSmart(env.PENTOS_CONTRACT, { principal: { owner: acct!.address } })) as PrincipalView | null;
   return { address: acct!.address, mnemonic, client, didHash: p?.did_hash ?? '' };
 }

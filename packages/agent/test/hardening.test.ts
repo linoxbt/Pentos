@@ -3,9 +3,13 @@ import { payPayload, verifyPayload, type AgentView, type ServiceView } from '@pe
 import { PentosAgent, PentosError, ServiceVerificationError } from '../src/index';
 
 const h = vi.hoisted(() => ({ connects: [] as string[], queries: [] as object[], disconnects: 0 }));
+vi.mock('@pentos/shared', async (orig) => ({
+  ...(await orig<typeof import('@pentos/shared')>()),
+  cometClient: async (rpc: string) => ({ rpc }),
+}));
 vi.mock('@cosmjs/cosmwasm-stargate', () => ({
   CosmWasmClient: {
-    connect: async (rpc: string) => {
+    create: async ({ rpc }: { rpc: string }) => {
       h.connects.push(rpc);
       return {
         queryContractSmart: async (_c: string, msg: Record<string, any>) => {

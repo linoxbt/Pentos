@@ -15,7 +15,7 @@ import { config as loadEnv } from 'dotenv';
 import { DirectSecp256k1HdWallet } from '@cosmjs/proto-signing';
 import { GasPrice, SigningStargateClient } from '@cosmjs/stargate';
 import { CosmWasmClient } from '@cosmjs/cosmwasm-stargate';
-import { pubkeyFromPrivate, type AgentView } from '@pentos/shared';
+import { pubkeyFromPrivate, type AgentView, withMinFee, minFeeFromEnv, cometClient } from '@pentos/shared';
 import { guardFetchRequest, MemoryStore, pentosGuard } from '@pentos/gateway';
 import { envFileName } from './run-env';
 
@@ -60,7 +60,10 @@ async function main() {
   const address = (await human.getAccounts())[0]!.address;
   const deployer = await DirectSecp256k1HdWallet.fromMnemonic(env.DEPLOYER_MNEMONIC!, { prefix: env.PENTOS_PREFIX });
   const depAddr = (await deployer.getAccounts())[0]!.address;
-  const bank = await SigningStargateClient.connectWithSigner(env.PENTOS_RPC!, deployer, { gasPrice: GasPrice.fromString(env.PENTOS_GAS_PRICE!) });
+  const bank = withMinFee(await SigningStargateClient.createWithSigner(await cometClient(env.PENTOS_RPC!), deployer, { gasPrice: GasPrice.fromString(env.PENTOS_GAS_PRICE!) }), {
+    gasPrice: env.PENTOS_GAS_PRICE!,
+    minFee: minFeeFromEnv(env),
+  });
   await bank.sendTokens(depAddr, address, [{ denom: env.PENTOS_DENOM!, amount: '5000000' }], 'auto');
   bank.disconnect();
   log('human', address);
@@ -202,7 +205,7 @@ async function main() {
   await shot('8-kill-after');
 
   // 5. the chain agrees
-  const q = await CosmWasmClient.connect(env.PENTOS_RPC!);
+  const q = await CosmWasmClient.create(await cometClient(env.PENTOS_RPC!));
   const agents = (await q.queryContractSmart(env.PENTOS_CONTRACT!, { agents_of: { owner: address, limit: 30 } })) as AgentView[];
   q.disconnect();
   if (agents.length !== 3 || agents.some((a) => a.valid || a.reason !== 'epoch')) throw new Error(`agents not killed: ${JSON.stringify(agents)}`);

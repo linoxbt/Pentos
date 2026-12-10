@@ -345,3 +345,14 @@ describe('MEC decimals', () => {
     expect(loadConfig({ ...base, PENTOS_MEC_DECIMALS: '6' }).decimals).toBe(6);
   });
 });
+
+describe('balance thresholds', () => {
+  const base = { PENTOS_RPC: 'http://rpc', PENTOS_CONTRACT: 'me1c', RELAYER_MNEMONIC: 'x' };
+  it('default to 1 and 5 MEC, and take MEC amounts from env', () => {
+    expect(loadConfig(base).alertBelow).toBe(100_000_000n);
+    expect(loadConfig(base).keepAbove).toBe(500_000_000n);
+    const c = loadConfig({ ...base, RELAYER_ALERT_BELOW_MEC: '0.05', RELAYER_KEEP_ABOVE_MEC: '0.2' });
+    expect([c.alertBelow, c.keepAbove]).toEqual([5_000_000n, 20_000_000n]);
+    expect(() => loadConfig({ ...base, RELAYER_ALERT_BELOW_MEC: 'lots' })).toThrow(/RELAYER_ALERT_BELOW_MEC/);
+  });
+});

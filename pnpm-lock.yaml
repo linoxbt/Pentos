@@ -251,6 +251,9 @@ importers:
 
   packages/shared:
     dependencies:
+      '@cosmjs/tendermint-rpc':
+        specifier: ^0.38.1
+        version: 0.38.1
       '@noble/hashes':
         specifier: ^2.0.0
         version: 2.5.0

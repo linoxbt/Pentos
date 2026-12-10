@@ -2,6 +2,8 @@
  * Transactions the service operator signs: SubmitReceipt (spec 11.6) and
  * Report (spec 11.7). One queue, so the operator account's sequence stays ordered.
  */
+import { cometClient, withMinFee } from '@pentos/shared';
+
 export interface ReceiptMsg {
   service_id: string;
   epoch: number;
@@ -25,6 +27,8 @@ export interface ChainWriter {
 export interface OperatorConfig {
   mnemonic: string;
   gasPrice?: string;
+  /** flat fee floor in base units (ME Hub: 10000; see @pentos/shared fee.ts) */
+  minFee?: bigint;
   prefix?: string;
 }
 
@@ -45,8 +49,10 @@ export class CosmWasmChainWriter implements ChainWriter {
     ]);
     const wallet = await DirectSecp256k1HdWallet.fromMnemonic(c.mnemonic, { prefix: c.prefix ?? 'me' });
     const address = (await wallet.getAccounts())[0]!.address;
-    const client = await SigningCosmWasmClient.connectWithSigner(c.rpc, wallet, {
-      gasPrice: GasPrice.fromString(c.gasPrice ?? '0.02umec'),
+    const gasPrice = c.gasPrice ?? '0.02umec';
+    const client = withMinFee(await SigningCosmWasmClient.createWithSigner(await cometClient(c.rpc), wallet, { gasPrice: GasPrice.fromString(gasPrice) }), {
+      gasPrice,
+      minFee: c.minFee ?? 0n,
     });
     return new CosmWasmChainWriter(client, address, c.contract, new PQueue({ concurrency: 1 }));
   }

@@ -14,6 +14,7 @@
     "golden": "tsx scripts/gen-golden.ts"
   },
   "dependencies": {
+    "@cosmjs/tendermint-rpc": "^0.38.1",
     "@noble/hashes": "^2.0.0",
     "@noble/secp256k1": "^3.0.0"
   },

@@ -14,6 +14,7 @@
  * production server: there the mutating routes answer 503 demo_not_configured
  * (see storeProblem) unless DEMO_ALLOW_MEMORY_STORE=1 says it is one process.
  */
+import { minFeeFromEnv } from '@pentos/shared';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import policyJson from '../policy.json';
 import {
@@ -148,7 +149,7 @@ function tappedSource(ws: string, contract: string): EventSource {
 
 function buildGuard(s: PentosStore): PentosGuard {
   const env = process.env;
-  const operator = env.OPERATOR_MNEMONIC ? { mnemonic: env.OPERATOR_MNEMONIC, gasPrice: env.PENTOS_GAS_PRICE, prefix: env.PENTOS_PREFIX } : undefined;
+  const operator = env.OPERATOR_MNEMONIC ? { mnemonic: env.OPERATOR_MNEMONIC, gasPrice: env.PENTOS_GAS_PRICE, prefix: env.PENTOS_PREFIX, minFee: minFeeFromEnv(env) } : undefined;
   return pentosGuard({
     policy: loadPolicy(),
     chain: env.PENTOS_RPC ? { chainId: env.PENTOS_CHAIN_ID ?? '', rpc: env.PENTOS_RPC, ws: env.PENTOS_WS, rest: env.PENTOS_REST } : undefined,

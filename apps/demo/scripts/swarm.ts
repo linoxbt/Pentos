@@ -26,6 +26,7 @@
  * Same-day reruns work: the admin reset clears tickets and quota keys, and the pay cap is
  * today's spend + 0.1 MEC.
  */
+import { cometClient } from '@pentos/shared';
 import { config as loadEnv } from 'dotenv';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -90,7 +91,7 @@ async function main() {
 
   if (mode === 'B' || pay || flag('--scrape') || flag('--kill')) {
     if ((register || pay) && !env.HUMAN_MNEMONIC) throw new Error(`HUMAN_MNEMONIC is not set (needed to sign for ${register ? '--register' : '--pay'})`);
-    const q = await CosmWasmClient.connect(env.PENTOS_RPC);
+    const q = await CosmWasmClient.create(await cometClient(env.PENTOS_RPC));
     let h: Human | null = null;
     if (env.HUMAN_MNEMONIC) {
       h = await humanFrom(env, env.HUMAN_MNEMONIC);
