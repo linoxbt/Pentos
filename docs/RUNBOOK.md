@@ -14,7 +14,7 @@ change.
 | Relayer | `https://relayer-production-77076a56.up.railway.app` (`/v1/status` shows its balance), `me1g0zwytrxqkkjx4p7c0zfkqu4r734kxp6sce6cl` |
 | Redis | Railway project **pentos**, reached by the web app through the TCP proxy |
 | Web app | `https://pentos-app.netlify.app` (console, TicketDrop gateway, `/live`) |
-| Web app (Vercel) | `https://pentos-devstation.vercel.app`, Vercel project **pentos** (team Devstation), built from `main` with the same testnet settings. Its gateway needs `OPERATOR_MNEMONIC`, `REDIS_URL` and `DEMO_ADMIN_TOKEN` set as Sensitive variables in the Vercel project; it then shares the Netlify site's Redis and operator key |
+| Web app (Vercel) | `https://pentos-devstation.vercel.app`, Vercel project **pentos** (team Devstation), built from `main` with the same testnet settings. `OPERATOR_MNEMONIC`, `REDIS_URL` and `DEMO_ADMIN_TOKEN` are Sensitive variables there, so it shares the Netlify site's Redis, operator key and ticket state. TicketDrop is registered on-chain at the Netlify URL, so the agent SDK refuses to sign for the Vercel origin unless that registration is updated |
 
 Every tx hash is in [`deployments/testnet.json`](../deployments/testnet.json). The deployer (contract admin) and
 operator mnemonics, the demo admin token and the Redis password are kept as Railway project variables
