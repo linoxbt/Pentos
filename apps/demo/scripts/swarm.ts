@@ -3,7 +3,8 @@
  *
  *   pnpm swarm --agents 50 --mode A      # 50 API keys, all 20 tickets gone
  *   pnpm swarm --agents 50 --mode B      # the same human's 50 agents: 2 sold, 48 x 429 human_quota_exhausted
- *   pnpm swarm --agents 50 --pay 10000   # 50 concurrent pays vs a 0.1 MEC cap: 10 land, 40 revert
+ *   pnpm swarm --agents 50 --pay 10000   # base units: 0.01 MEC on the devnet (6 decimals); 1000000 on ME Hub (8)
+ *                                        # 50 concurrent pays vs a 0.1 MEC cap (--cap): 10 land, 40 revert
  *   pnpm swarm --scrape                  # one agent reads outside its scope x3 -> Report
  *   pnpm swarm --kill                    # every agent probes; RevokeAll: time until all are refused
  *
@@ -43,6 +44,7 @@ import {
   ensureBound,
   humanFrom,
   log,
+  mec,
   txUrl,
   type Env,
   type Human,
@@ -74,7 +76,8 @@ async function main() {
   const demo = new Demo(opt('--url', env.DEMO_URL ?? 'http://127.0.0.1:3000')!, env.DEMO_ADMIN_TOKEN ?? '');
   if (!env.DEMO_ADMIN_TOKEN) throw new Error('DEMO_ADMIN_TOKEN is not set');
   const mode = opt('--mode')?.toUpperCase();
-  const pay = opt('--pay');
+  // --pay is base units; --pay-mec takes MEC and converts with this chain's decimals
+  const pay = opt('--pay') ?? (opt('--pay-mec') ? mec(env, opt('--pay-mec')!) : undefined);
   const register = flag('--register') || env.SWARM_REGISTER === '1';
   const force = flag('--force');
   const out: Record<string, unknown> = {};
@@ -130,8 +133,8 @@ async function main() {
     }
     if (pay) {
       const to = env.MERCHANT_ADDRESS ?? h!.address;
-      const r = await actPay(env, demo, h!, agents, { amount: pay, capUmec: opt('--cap', '100000')!, to });
-      log(`Pay: ${agents.length} x ${pay} umec vs cap ${opt('--cap', '100000')} in ${r.ms} ms`, r.results, `spent ${r.spentThisRun}`);
+      const r = await actPay(env, demo, h!, agents, { amount: pay, capUmec: opt('--cap', mec(env, '0.1'))!, to });
+      log(`Pay: ${agents.length} x ${pay} umec vs cap ${opt('--cap', mec(env, '0.1'))} in ${r.ms} ms`, r.results, `spent ${r.spentThisRun}`);
       for (const tx of r.txs.slice(0, 3)) log('  pay', txUrl(env, tx));
       out.pay = r;
     }

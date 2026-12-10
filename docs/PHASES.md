@@ -2,7 +2,7 @@
 
 The spec (`docs/Pentos_Build_Spec.pdf`) divided into 8 phases. Each phase ends with
 green tests and a commit. Every chain test runs on a local CosmWasm devnet (wasmd with ME Hub
-settings); nothing has run on the ME testnet yet, because ME has not published an RPC endpoint.
+settings). The ME testnet endpoints and the live ME ID lookup are checked in docs/RUNBOOK.md section 0.
 The repo is on GitHub, and CI (`.github/workflows/ci.yml`) runs `pnpm lint`, `pnpm typecheck`,
 `pnpm test:ts`, the web app build, clippy, `cargo test` and the wasm build with `cosmwasm-check`.
 Status: `[ ]` todo, `[~]` in progress, `[x]` done.

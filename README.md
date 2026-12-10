@@ -4,7 +4,7 @@
 
 Pentos binds AI agents to the verified human who answers for them. Each agent key is registered on ME Hub under one ME ID, and every service that runs the Pentos gateway counts usage, spending and accountability per human, not per agent. One person with 50 agents gets one shared quota, one shared spending cap and one kill switch.
 
-Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), for ME Hub testnet `mechain_400-1`. Nothing has run on the ME testnet yet: ME has not published a testnet RPC endpoint, so every run below is on a local CosmWasm devnet (wasmd with ME Hub settings), and the live ME ID lookup is untested against a real chain. Full spec: [`docs/Pentos_Build_Spec.pdf`](docs/Pentos_Build_Spec.pdf).
+Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), for ME Hub testnet `mechain_400-1`. The ME Hub testnet endpoints are in [`docs/RUNBOOK.md`](docs/RUNBOOK.md#0-me-hub-testnet-facts-checked-live-on-2026-12-10), and the attestor's ME ID lookup is checked against the live DID module there. The recorded runs below are on a local CosmWasm devnet (wasmd with ME Hub settings). Full spec: [`docs/Pentos_Build_Spec.pdf`](docs/Pentos_Build_Spec.pdf).
 
 ## Status
 
@@ -193,8 +193,8 @@ Relayer choices the spec leaves open:
 
 ### Open items
 
-- **ME testnet.** No RPC or websocket endpoint from ME yet, so nothing has run on `mechain_400-1`. The live ME ID path (attestor against the ME Hub DID module) is untested against a real chain; `pnpm --filter @pentos/attestor probe:meid` is there to check it once there is an endpoint.
-- **MEC decimals.** The demo amounts assume 6 decimals (0.01 MEC = 10000 umec). Set `PENTOS_MEC_DECIMALS` once confirmed, and derive amounts with `toBaseUnits`.
+- **ME testnet.** The endpoints are known and the hosted attestor signs for real ME ID holders on `mechain_400-1` (and refuses addresses without one). The recorded runs are still devnet runs: a testnet run needs two humans with real ME IDs.
+- **MEC decimals.** ME Hub uses 8 (1 MEC = 10^8 umec); the devnet uses 6. `PENTOS_MEC_DECIMALS` defaults by chain ID, and the demo scripts derive amounts with `toBaseUnits`.
 
 ## Web app
 

@@ -1,4 +1,5 @@
 import { GasPrice } from '@cosmjs/stargate';
+import { defaultDecimals } from '@pentos/shared';
 import { DEFAULT_BUDGET, type BudgetLimits } from './budget';
 
 export interface RelayerConfig {
@@ -85,7 +86,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     if (!v) throw new Error(`${k} is required`);
     return v;
   };
-  const decimals = Number(env.PENTOS_MEC_DECIMALS ?? 6);
+  const decimals = Number(env.PENTOS_MEC_DECIMALS || defaultDecimals(env.PENTOS_CHAIN_ID ?? 'mechain_400-1'));
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) throw new Error('PENTOS_MEC_DECIMALS must be 0..18');
   const gasPrice = env.PENTOS_GAS_PRICE ?? '0.02umec';
   GasPrice.fromString(gasPrice); // validate

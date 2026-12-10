@@ -63,8 +63,8 @@ kill switch stops all 50. `/live` shows it in split screen.
 ## What is still blocked on ME Hub
 
 Everything has run end to end on a local CosmWasm devnet (wasmd with ME Hub settings: `wasmd` 0.43,
-wasmvm 1.4, prefix `me`). Nothing has run on the ME testnet: ME has not published an RPC endpoint.
-Moving to `mechain_400-1` needs: the public RPC, REST and websocket endpoints, funded deployer, relayer
+wasmvm 1.4, prefix `me`). The ME testnet endpoints are known and the hosted attestor is checked against the live ME ID module.
+Moving to `mechain_400-1` needs: funded deployer, relayer
 and operator keys, two humans with real ME IDs for the e2e (`HUMAN_MNEMONIC`, `HUMAN2_MNEMONIC`), a check
 that the attestor's DID module lookup works against the real chain (it is untested; check with
 `pnpm --filter @pentos/attestor probe:meid`), and confirmation of MEC decimals. The hosted site also

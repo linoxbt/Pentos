@@ -1,4 +1,4 @@
-import type { ChainConfig } from '@pentos/shared';
+import { defaultDecimals, type ChainConfig } from '@pentos/shared';
 import { explorerTxUrl } from './explorer';
 
 /**
@@ -39,7 +39,7 @@ export function readConfig(e: Record<string, string | undefined> = {
       rest: e.rest || '',
       prefix: e.prefix || 'me',
       denom: e.denom || 'umec',
-      decimals: Number(e.decimals || 6),
+      decimals: Number(e.decimals || defaultDecimals(chainId)),
       gasPrice: e.gasPrice || '0.02umec',
       contract: e.contract || '',
       explorerTxUrl: e.explorerTx || '',

@@ -335,3 +335,13 @@ describe('demo still fits the default budgets', () => {
     expect(relayer.stats.budgetRefused).toBe(0);
   });
 });
+
+describe('MEC decimals', () => {
+  const base = { PENTOS_RPC: 'http://rpc', PENTOS_CONTRACT: 'me1c', RELAYER_MNEMONIC: 'x' };
+  it('defaults to 8 on ME Hub (1 MEC = 10^8 umec) and 6 on other chains', () => {
+    expect(loadConfig(base).decimals).toBe(8);
+    expect(loadConfig({ ...base, PENTOS_CHAIN_ID: 'mechain_400-1' }).alertBelow).toBe(100_000_000n);
+    expect(loadConfig({ ...base, PENTOS_CHAIN_ID: 'pentos-devnet-1' }).decimals).toBe(6);
+    expect(loadConfig({ ...base, PENTOS_MEC_DECIMALS: '6' }).decimals).toBe(6);
+  });
+});

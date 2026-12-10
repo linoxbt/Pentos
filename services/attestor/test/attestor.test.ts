@@ -382,3 +382,40 @@ describe('config safety', () => {
     expect((await stub.getMeIdByAddress(BOB)).hasMeId).toBe(false);
   });
 });
+
+describe('live ME Hub testnet responses (mechain_400-1, recorded 2026-12-10)', () => {
+  // Exact bodies from GET /metaearth/did/did on https://beta-hub-1317.explorer-testnet.me
+  const HOLDER = 'me1h2kll3avveklq9fra6kd9v72vmm59835502j6r';
+  const NON_HOLDER = 'me19tzu5usn9jvywzzjnfe39qyh5x379tdae8me4u';
+  const LIVE_HOLDER_BODY = {
+    info: {
+      did: '2612102211265',
+      address: HOLDER,
+      pubkey: '',
+      status: 'DID_STATUS_ACTIVE',
+      regionId: 'me_earth',
+      kycLevel: 'KYC_LEVEL_ONE',
+      sub_account: '',
+    },
+  };
+  const LIVE_NOT_FOUND = { code: 2, message: 'codespace did code 111: DID not found', details: [] };
+  const liveFetch: typeof fetch = async (input) => {
+    const address = new URL(String(input)).searchParams.get('address');
+    return address === HOLDER
+      ? new Response(JSON.stringify(LIVE_HOLDER_BODY), { status: 200 })
+      : new Response(JSON.stringify(LIVE_NOT_FOUND), { status: 500 });
+  };
+
+  it('parses a real holder: active, KYC level 1, snake_case sub_account', () => {
+    expect(parseMeIdResponse(LIVE_HOLDER_BODY)).toMatchObject({
+      hasMeId: true,
+      info: { did: '2612102211265', address: HOLDER, status: 'DID_STATUS_ACTIVE', kycLevel: 1 },
+    });
+  });
+
+  it('treats the module\'s HTTP 500 "DID not found" as no ME ID, not an outage', async () => {
+    const src = new RestMeIdSource('https://beta-hub-1317.explorer-testnet.me', liveFetch);
+    expect((await src.getMeIdByAddress(HOLDER)).hasMeId).toBe(true);
+    expect(await src.getMeIdByAddress(NON_HOLDER)).toEqual({ hasMeId: false, info: null });
+  });
+});

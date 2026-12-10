@@ -1,21 +1,45 @@
 # Testnet runbook (zero to live)
 
-Spec section 20, adapted to the scripts in this repository. None of this has run on the ME testnet yet: ME has not
-published a testnet RPC endpoint, and the live ME ID path (attestor against the ME Hub DID module) is untested against
-a real chain. Every step has been rehearsed on the local CosmWasm devnet (wasmd with ME Hub settings,
-[DEVNET.md](DEVNET.md)); on ME Hub only the endpoints, keys and the DID source change.
+Spec section 20, adapted to the scripts in this repository. Every step has been rehearsed on the local CosmWasm
+devnet (wasmd with ME Hub settings, [DEVNET.md](DEVNET.md)); on ME Hub only the endpoints, keys and the DID source
+change.
 
-## 0. Before you start
+## 0. ME Hub testnet facts (checked live on 2026-12-10)
 
-Confirm in the ME Discord (spec 26): the public RPC and websocket endpoints, the explorer tx URL, MEC
-decimals (6 assumed), and whether the DID module has a REST query the attestor can call. Once there is a REST
-endpoint, check the DID module's answers for a real ME Pass address before anything else:
+| | |
+|---|---|
+| Chain ID | `mechain_400-1` (app `med`, CometBFT 0.37.5) |
+| RPC | `https://beta-hub-26657.explorer-testnet.me` |
+| Websocket | `wss://beta-hub-26657.explorer-testnet.me/websocket` |
+| REST (LCD) | `https://beta-hub-1317.explorer-testnet.me` |
+| Explorer | `https://www.explorer-testnet.me`, a transaction is `/en-US/transactions/<HASH>` |
+| Faucet | `https://www.mec.me/en-US/faucet` (captcha, a small daily amount per address) |
+| Denom | `umec`, **8 decimals** (1 MEC = 10^8 umec, from `/cosmos/bank/v1beta1/denoms_metadata`) |
+| Gas price | `0.02umec` (the node's `minimum_gas_price`) |
+| Wasm upload | open to everybody |
+| Address prefix | `me` |
+
+`PENTOS_MEC_DECIMALS` defaults to 8 on `mechain_*` chain IDs and 6 elsewhere.
+
+### The ME ID (DID) module
+
+The attestor reads `GET {REST}/metaearth/did/did?address=me1...`. A holder answers 200 with
+`{"info":{"did","address","pubkey","status":"DID_STATUS_ACTIVE","regionId","kycLevel":"KYC_LEVEL_ONE","sub_account"}}`;
+an address without an ME ID answers HTTP 500 `{"code":2,"message":"codespace did code 111: DID not found"}`, which
+the attestor treats as "no ME ID", not as an outage. The sub-account route is
+`/metaearth/kyc/QuerySubAccountDidResponse?sub_account=`. ME ID holders get one through ME Pass KYC (the chain
+records it as `/metaearth.kyc.MsgApprove`).
+
+Check any address yourself (read-only, signs nothing):
 
 ```bash
-pnpm --filter @pentos/attestor probe:meid me1... --rest https://<lcd>
+pnpm --filter @pentos/attestor probe:meid me1... --rest https://beta-hub-1317.explorer-testnet.me
+# or straight from the chain:
+curl "https://beta-hub-1317.explorer-testnet.me/metaearth/did/did?address=me1..."
 ```
 
-It prints the raw responses, the parsed result and the attestor's decision. Read-only; it signs nothing.
+Checked: `me1h2kll3avveklq9fra6kd9v72vmm59835502j6r` (a real holder) gets a signed attestation from the hosted
+attestor, `me19tzu5usn9jvywzzjnfe39qyh5x379tdae8me4u` (no ME ID) gets 404 `no_me_id`.
 
 ## 1. Accounts and wallets
 
@@ -64,6 +88,12 @@ so choose it before deploying), `bind_ttl_max_secs 604800`, `max_agents_per_prin
 ## 5. Services (Railway)
 
 Every variable below is in `.env.example` with its default.
+
+Both services have a Dockerfile (`services/attestor/Dockerfile`, `services/relayer/Dockerfile`, build context = the
+repository root) and a `/healthz` health check. The hosted project is **pentos** on Railway: Redis plus the two
+services, with the chain settings as shared variables (`PENTOS_CHAIN_ID`, `PENTOS_RPC`, `PENTOS_REST`,
+`PENTOS_MEC_DECIMALS=8`, `PENTOS_GAS_PRICE`, `NODE_ENV=production`, `TRUST_PROXY=1`). The web app on Netlify reaches
+Redis through Railway's TCP proxy (`REDIS_URL`).
 
 | Service | Start | Variables |
 |---|---|---|
