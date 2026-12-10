@@ -1,0 +1,14 @@
+**/node_modules
+**/.next
+**/.netlify
+**/dist
+target
+.git
+.env
+.env.*
+!.env.example
+.devnet
+.claude
+apps
+contracts
+docs
