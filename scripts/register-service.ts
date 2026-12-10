@@ -67,6 +67,11 @@ async function signer(mnemonic: string, o: RegisterServiceOpts) {
   return { client, address: acct!.address, pubkeyHex: bytesToHex(acct!.pubkey) };
 }
 
+async function isVerified(client: { queryContractSmart: (c: string, q: object) => Promise<unknown> }, contract: string, serviceId: string): Promise<boolean> {
+  const s = (await client.queryContractSmart(contract, { service: { service_id: serviceId } })) as ServiceView | null;
+  return Boolean(s?.verified);
+}
+
 export async function registerService(o: RegisterServiceOpts): Promise<RegisterServiceResult> {
   validatePolicy(o.policy);
   const hash = policyHash(o.policy);
@@ -89,7 +94,10 @@ export async function registerService(o: RegisterServiceOpts): Promise<RegisterS
     } else {
       res = { serviceId, policyHash: hash, action: 'unchanged' };
     }
-    if (o.verify && !existing?.verified) {
+    // An UpdatePolicy that changes the URL or gateway key clears `verified` on-chain, so read it back
+    // rather than trusting the state from before this run.
+    const verified = res.action === 'unchanged' ? Boolean(existing?.verified) : await isVerified(op.client, o.contract, serviceId);
+    if (o.verify && !verified) {
       if (!o.adminMnemonic) throw new Error('--verify needs the contract admin mnemonic (ADMIN_MNEMONIC or DEPLOYER_MNEMONIC)');
       const admin = await signer(o.adminMnemonic, o);
       try {
