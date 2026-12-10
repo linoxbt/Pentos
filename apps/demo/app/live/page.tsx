@@ -157,6 +157,8 @@ export default function Live() {
   const refused = d ? d.cells.filter((c) => c && !c.ok).length : 0;
   const served = d ? d.cells.filter((c) => c && c.ok).length : 0;
   const offline = !!live && (!live.chain || !live.configured);
+  // nothing has happened on this deployment yet: offer the recorded run instead of an empty grid
+  const idle = !!live && !offline && live.sold === 0 && live.cells.every((c) => c === null);
   const sel = selected !== null && d ? d.cells[selected] : null;
   return (
     <main className="bg-grid min-h-[calc(100dvh-3.5rem)]">
@@ -199,13 +201,14 @@ export default function Live() {
             </p>
           </div>
         ) : (
-          offline && (
+          (offline || idle) && (
             <div className="mt-4 grid max-w-3xl gap-3">
-              {!live.chain ? (
-                <NoChainBanner />
-              ) : (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">Live runs are off on this deployment: it has no shared store.</div>
-              )}
+              {offline &&
+                (!live.chain ? (
+                  <NoChainBanner />
+                ) : (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">Live runs are off on this deployment: it has no shared store.</div>
+                ))}
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface p-3 text-sm shadow-sm">
                 <span className="text-ink-2">
                   Watch run {RUN1.run} from the devnet records: Mode A sweep, Mode B 2 ok / 48 refused, kill switch in {(RUN1.timings_ms.kill_all / 1000).toFixed(2)} s.
