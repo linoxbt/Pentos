@@ -4,7 +4,7 @@
 
 Pentos binds AI agents to the verified human who answers for them. Each agent key is registered on ME Hub under one ME ID, and every service that runs the Pentos gateway counts usage, spending and accountability per human, not per agent. One person with 50 agents gets one shared quota, one shared spending cap and one kill switch.
 
-Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), for ME Hub testnet `mechain_400-1`. **Live on ME Hub testnet:** contract `me1z6lp7ddyvdcufvm4rw2xe2ppsgctvymjrk0n6anprxchu0ult2kstwnk5j`, with the attestor, relayer and Redis hosted on Railway and the app at https://pentos-app.netlify.app ([deployment details](docs/RUNBOOK.md#live-deployment-me-hub-testnet-2026-12-10)). The recorded runs below are on a local CosmWasm devnet (wasmd with ME Hub settings); a testnet run needs two humans with real ME IDs. Full spec: [`docs/Pentos_Build_Spec.pdf`](docs/Pentos_Build_Spec.pdf).
+Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), for ME Hub testnet `mechain_400-1`. **Live on ME Hub testnet:** contract `me1z6lp7ddyvdcufvm4rw2xe2ppsgctvymjrk0n6anprxchu0ult2kstwnk5j`, with the attestor, relayer and Redis hosted on Railway and the app at https://pentos-app.netlify.app and https://pentos-devstation.vercel.app ([deployment details](docs/RUNBOOK.md#live-deployment-me-hub-testnet-2026-12-10)). The recorded runs below are on a local CosmWasm devnet (wasmd with ME Hub settings); a testnet run needs two humans with real ME IDs. Full spec: [`docs/Pentos_Build_Spec.pdf`](docs/Pentos_Build_Spec.pdf).
 
 ## Status
 
