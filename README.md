@@ -4,7 +4,7 @@
 
 Pentos binds AI agents to the verified human who answers for them. Each agent key is registered on ME Hub under one ME ID, and every service that runs the Pentos gateway counts usage, spending and accountability per human, not per agent. One person with 50 agents gets one shared quota, one shared spending cap and one kill switch.
 
-Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), for ME Hub testnet `mechain_400-1`. The ME Hub testnet endpoints are in [`docs/RUNBOOK.md`](docs/RUNBOOK.md#0-me-hub-testnet-facts-checked-live-on-2026-12-10), and the attestor's ME ID lookup is checked against the live DID module there. The recorded runs below are on a local CosmWasm devnet (wasmd with ME Hub settings). Full spec: [`docs/Pentos_Build_Spec.pdf`](docs/Pentos_Build_Spec.pdf).
+Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), for ME Hub testnet `mechain_400-1`. **Live on ME Hub testnet:** contract `me1z6lp7ddyvdcufvm4rw2xe2ppsgctvymjrk0n6anprxchu0ult2kstwnk5j`, with the attestor, relayer and Redis hosted on Railway and the app at https://pentos-app.netlify.app ([deployment details](docs/RUNBOOK.md#live-deployment-me-hub-testnet-2026-12-10)). The recorded runs below are on a local CosmWasm devnet (wasmd with ME Hub settings); a testnet run needs two humans with real ME IDs. Full spec: [`docs/Pentos_Build_Spec.pdf`](docs/Pentos_Build_Spec.pdf).
 
 ## Status
 
@@ -198,7 +198,7 @@ Relayer choices the spec leaves open:
 
 ### Open items
 
-- **ME testnet.** The endpoints are known and the hosted attestor signs for real ME ID holders on `mechain_400-1` (and refuses addresses without one). The recorded runs are still devnet runs: a testnet run needs two humans with real ME IDs.
+- **ME testnet.** Deployed and hosted (see the top of this file). The recorded runs are still devnet runs: a testnet run needs two humans with real ME IDs to bind and register agents.
 - **MEC decimals.** ME Hub uses 8 (1 MEC = 10^8 umec); the devnet uses 6. `PENTOS_MEC_DECIMALS` defaults by chain ID, and the demo scripts derive amounts with `toBaseUnits`.
 
 ## Web app

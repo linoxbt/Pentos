@@ -4,6 +4,45 @@ Spec section 20, adapted to the scripts in this repository. Every step has been 
 devnet (wasmd with ME Hub settings, [DEVNET.md](DEVNET.md)); on ME Hub only the endpoints, keys and the DID source
 change.
 
+## Live deployment (ME Hub testnet, 2026-12-10)
+
+| | |
+|---|---|
+| Contract | `me1z6lp7ddyvdcufvm4rw2xe2ppsgctvymjrk0n6anprxchu0ult2kstwnk5j` (0.4.0, code 100, admin = deployer `me1j26p4zf7x98cmrvwph6lgxm9npqryfpnsa3m8s`) |
+| Service | `ticketdrop`, registered and verified (pinned), operator `me16hcyq452vau6x62auxa53e3peqg83wjrvpkuwu` |
+| Attestor | `https://attestor-production-5ed7e712.up.railway.app` (Railway project **pentos**) |
+| Relayer | `https://relayer-production-77076a56.up.railway.app` (`/v1/status` shows its balance), `me1g0zwytrxqkkjx4p7c0zfkqu4r734kxp6sce6cl` |
+| Redis | Railway project **pentos**, reached by the web app through the TCP proxy |
+| Web app | `https://pentos-app.netlify.app` (console, TicketDrop gateway, `/live`) |
+
+Every tx hash is in [`deployments/testnet.json`](../deployments/testnet.json). The deployer (contract admin) and
+operator mnemonics, the demo admin token and the Redis password are kept as Railway project variables
+(`KEEP_*`) that no service reads; the relayer key and the attestor key are on their services.
+
+### Two ME Hub behaviours the code handles
+
+- **Fee floor.** The Hub refuses any fee under a flat 10000 umec, whatever the gas
+  (`fee must greater than or equal 10000umec`). Every signer goes through `withMinFee` (`@pentos/shared` fee.ts);
+  `PENTOS_MIN_FEE` overrides the floor. The console tells Keplr-style wallets to keep the app's fee.
+- **POST outages.** The public RPC's load balancer has answered every JSON-RPC POST with 503 while GET worked.
+  Every client is built with `cometClient(rpc)` (`@pentos/shared` rpc.ts), which retries such a request as a
+  CometBFT URI (GET) request. A wasm upload is too big for a URL; if one fails after the store went through,
+  `pnpm chain:deploy -- --wasm <file> --code-id <N> --store-tx <hash>` instantiates the code already on chain.
+
+### Test it yourself
+
+```bash
+# 1. Does an address have an ME ID? (read-only)
+pnpm --filter @pentos/attestor probe:meid me1... --rest https://beta-hub-1317.explorer-testnet.me
+# 2. Will the hosted attestor sign for it? (the signature is only usable by that address's wallet)
+curl -X POST https://attestor-production-5ed7e712.up.railway.app/v1/attest \
+  -H 'content-type: application/json' -d '{"address":"me1..."}'
+# 3. Full flow: open https://pentos-app.netlify.app/console with ME Pass or Keplr on an ME ID address,
+#    bind, register agents, set a cap, deposit, then revoke.
+```
+
+An address without an ME ID gets `404 no_me_id`; a holder gets an attestation the contract accepts.
+
 ## 0. ME Hub testnet facts (checked live on 2026-12-10)
 
 | | |
