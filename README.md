@@ -11,7 +11,7 @@ Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), for ME
 | Milestone | State |
 |---|---|
 | M0 Setup: monorepo, toolchain, hello contract | Done on the local devnet (wasmvm 1.4). Not run on the ME testnet: no RPC endpoint from ME yet, no funded deployer |
-| M1 Contract core | Done: contract 0.3.0 (T1 to T12, extras, the audit fixes and the independent review's fixes) passes its tests; deployed and smoke-tested on the local devnet |
+| M1 Contract core | Done: contract 0.4.0 (T1 to T12, extras, the audit fixes, the independent review's fixes and the admin remediation tools) passes its tests; deployed and smoke-tested on the local devnet |
 | M2 Attestor + console Bind/Agents | Attestor done (unit tests + devnet e2e bind with the DID stub; the ME Hub DID lookup has not been tried against a real chain). Console Bind/Agents done (devnet smoke in Chromium) |
 | M3 Gateway, SDK, TicketDrop A/B, swarm | Done: gateway + agent SDK (unit, real-Redis atomicity, adapters), TicketDrop Mode A sweeps 20, Mode B sells exactly 2 and refuses 48 with `human_quota_exhausted` (devnet e2e x3) |
 | M4 Vault/PaySigned in relayer + Allowance | Relayer + SDK `pay()` done (unit + devnet: 50 concurrent pays, exactly 10 land). Allowance screen done |
@@ -22,7 +22,7 @@ Built for MetaEarth Hackathon 2026: HARBOR (AI and Trust Infrastructure), for ME
 
 | Path | What it is |
 |---|---|
-| `contracts/pentos/` | The CosmWasm contract (Rust, crate 0.3.0): principals, agents, vault, services, receipts, reports |
+| `contracts/pentos/` | The CosmWasm contract (Rust, crate 0.4.0): principals, agents, vault, services, receipts, reports |
 | `contracts/hello/` | M0 smoke-test counter contract |
 | `packages/shared/` | `@pentos/shared`: canonical signing payloads (bind, pay, request, agent registration), chain config, contract types, golden vectors shared with Rust |
 | `packages/agent/` | `@pentos/agent` SDK: keys, signed fetch, discover, status, quota, `pay()` through the relayer |
@@ -81,7 +81,7 @@ Generate JSON schemas with `pnpm schema` (written to `schema/`, gitignored).
 
 ## Contract
 
-All of spec section 8 plus the audit and review fixes (crate 0.3.0): 21 execute messages, 12 queries, `wasm-*` events per 8.7, error names per 8.8, reputation per 8.9. The messages added to the spec are `Unbind` (admin), `ProposeAdmin` / `AcceptAdmin` (two-step admin transfer) and `VerifyService` (admin); the queries added are `AgentSpend` and `PendingAdmin`. Every error is listed in [docs/ERRORS.md](docs/ERRORS.md).
+All of spec section 8 plus the audit and review fixes and the admin tools (crate 0.4.0): 23 execute messages, 13 queries, `wasm-*` events per 8.7, error names per 8.8, reputation per 8.9. The messages added to the spec are `Unbind` (admin), `ProposeAdmin` / `AcceptAdmin` (two-step admin transfer), `VerifyService` (admin), and in 0.4.0 `VoidReport` and `AllowRebind` (admin); the queries added are `AgentSpend`, `PendingAdmin` and `Report { id }`. Every error is listed in [docs/ERRORS.md](docs/ERRORS.md).
 
 **Signing.** Every signature is secp256k1 over `sha256(utf8(payload))`, 64-byte compact, hex. The contract rejects high-S signatures (s > n/2). The payloads are domain-separated and carry the chain ID and contract address where they are verified on-chain:
 
@@ -189,6 +189,11 @@ Relayer choices the spec leaves open:
 - **Unbind sticks.** An address the admin unbound cannot bind that DID again (`DidUnbound`), even with an attestation that has not expired. After an attestor-key compromise, also rotate `attestor_pubkey` with `UpdateConfig`.
 - **Report griefing fix.** `RegisterService` is permissionless, so only services the admin marks verified (`VerifyService`, new) affect reputation, and at most one strike per (service, DID, UTC day). `UpdatePolicy` with a new gateway key or URL clears the verification until the admin checks the service again. Every report is still stored and emitted, with `counted=true|false`.
 - **Revocations that count.** `RevokeAgent` costs reputation only when the agent could still act (`wasm-agent_revoke` has `counted`); revoking an expired or already-killed agent is cleanup. A lapsed attestation does not make it free: gateways with `require_bound` off still serve such agents. `RevokeAll` always counts.
+- **Admin remediation tools (0.4.0).** `pnpm admin` runs them (see [docs/RUNBOOK.md](docs/RUNBOOK.md#10-admin-tools)).
+  - `VoidReport { id }` undoes a report. A counted one gives its strike back to the DID and frees that (service, DID, day) slot, so a genuine report that day can count. Each report can be voided once (`ReportVoided`; unknown ids give `ReportNotFound`). Reports now store the DID they charged and whether they counted; for reports filed by 0.3.x, `VoidReport` works that out from the strike record and never gives the same strike back twice. Event `wasm-report_void` (`id`, `service_id`, `did_hash`, `uncounted`, `admin`).
+  - `AllowRebind { did_hash, addr }` lifts the ban `Unbind` put on that (DID, address), so the address can bind the DID again with a fresh attestation (`NotUnbound` if there is no ban). Event `wasm-rebind_allowed`.
+  - `VerifyService` takes optional `expect_gateway_pubkey`, `expect_url` and `expect_policy_hash`. If one is given and the stored service differs, it fails with `ServiceChanged { field }`, so an operator cannot swap the service between the admin's check and the verify. Old messages without the pins still work; `wasm-service_verify` has `pinned=true|false`. `pnpm service:register --verify` and `pnpm admin verify-service` always send the pins.
+  - `migrate` from 0.3.x needs no data rewrite: the new report fields default for old reports.
 - **Repeatable demo.** With one strike per day, three same-day demo runs leave the demo human at 340, above `min_reputation: 300` (tested). The pay scene sets the cap to "spent today + 0.1 MEC", so "exactly 10 succeed" repeats.
 
 ### Open items

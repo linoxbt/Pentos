@@ -116,7 +116,8 @@ This hashes `policy.json`, sends `RegisterService` from the operator (or `Update
 URL changed), and prints the service id and policy hash. The URL must be `https://` (the contract accepts `http://`
 only for `localhost` / `127.0.0.1`), and agents refuse to sign for a service whose registered URL has a different
 origin from the one they call. The admin then marks it verified so reports count toward reputation: add `--verify`
-when the admin key is in `.env` as `DEPLOYER_MNEMONIC`.
+when the admin key is in `.env` as `ADMIN_MNEMONIC` or `DEPLOYER_MNEMONIC`. The verify is pinned to the gateway key,
+URL and policy hash just registered, so it fails with `ServiceChanged` if the operator changed any of them in between.
 
 ## 7. The web app (Netlify)
 
@@ -188,3 +189,27 @@ the attestor (`PENTOS_ATTESTOR_URL`) only if they are not bound. A counted repor
 reputation for good, so only run 1 files the report, and before run 1 the script checks that the human's
 reputation covers all runs (`min_reputation` + 100 + 20 per kill switch). On the devnet it signs local attestations
 with `ATTESTOR_PRIVATE_KEY`.
+
+## 10. Admin tools
+
+The contract admin (the deployer, unless you moved it with `ProposeAdmin` / `AcceptAdmin`) fixes mistakes with
+`pnpm admin`. It signs with `ADMIN_MNEMONIC`, else `DEPLOYER_MNEMONIC`, from the env file `PENTOS_ENV_FILE` points at,
+and prints the tx hash and the `wasm-*` events.
+
+```bash
+export PENTOS_ENV_FILE=.env.testnet
+pnpm admin report 12                       # read report 12 (DID, counted, voided)
+pnpm admin void-report 12                  # undo it; a counted report gives its strike back
+pnpm admin verify-service ticketdrop-demo  # verify the service as it is right now (pinned)
+pnpm admin verify-service ticketdrop-demo --unverify
+pnpm admin unbind <did_hash>               # free a DID after a squat (attestor key leak)
+pnpm admin allow-rebind <did_hash> <me1...>  # undo an Unbind for that address
+```
+
+- **A wrongful report.** Read it with `report`, then `void-report`. The human's `reports_against` goes down by one
+  if that report counted (`uncounted=true` in `wasm-report_void`); voiding an uncounted report changes nothing.
+- **A front-run verification.** `verify-service` reads the service, prints it, and sends `VerifyService` pinned to
+  what it printed. If the operator changes the gateway key, URL or policy hash before the tx lands, it fails with
+  `ServiceChanged` and nothing is verified. Look at the service again before retrying.
+- **An Unbind by mistake.** `allow-rebind <did_hash> <address>` lifts the ban; the address then binds again with a
+  fresh attestation from the attestor. It does not give the DID back by itself.

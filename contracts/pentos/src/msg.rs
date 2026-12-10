@@ -97,7 +97,26 @@ pub enum ExecuteMsg {
     },
     /// Admin only: mark a service as verified. Only verified services' reports
     /// count toward reputation.
-    VerifyService { service_id: String, verified: bool },
+    ///
+    /// The optional `expect_*` pins (0.4.0) make the call fail with
+    /// `ServiceChanged` if the operator changed the service after the admin
+    /// checked it, so verification cannot be front-run with `UpdatePolicy`.
+    VerifyService {
+        service_id: String,
+        verified: bool,
+        #[serde(default)]
+        expect_gateway_pubkey: Option<String>,
+        #[serde(default)]
+        expect_url: Option<String>,
+        #[serde(default)]
+        expect_policy_hash: Option<String>,
+    },
+    /// Admin only (0.4.0): undo a report. A counted report gives back the
+    /// strike on the DID it charged. Every report can be voided once.
+    VoidReport { id: u64 },
+    /// Admin only (0.4.0): undo the rebind ban `Unbind` put on an address, so
+    /// it can bind that DID again (with a fresh attestation).
+    AllowRebind { did_hash: String, addr: String },
     /// Files an abuse report against the agent's owner. Never moves funds.
     /// Every report is stored; it costs reputation only if the service is
     /// verified, and at most once per (service, owner, UTC day).
@@ -167,6 +186,9 @@ pub enum QueryMsg {
     Receipt { service_id: String, epoch: u64 },
     #[returns(ReputationView)]
     Reputation { owner: String },
+    /// A stored abuse report (0.4.0).
+    #[returns(Option<crate::state::Report>)]
+    Report { id: u64 },
 }
 
 #[cw_serde]

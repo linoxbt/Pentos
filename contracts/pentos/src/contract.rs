@@ -161,10 +161,25 @@ pub fn execute(
             total_units,
             humans,
         ),
+        ExecuteMsg::VoidReport { id } => void_report(deps, env, info, id),
+        ExecuteMsg::AllowRebind { did_hash, addr } => allow_rebind(deps, info, did_hash, addr),
         ExecuteMsg::VerifyService {
             service_id,
             verified,
-        } => verify_service(deps, info, service_id, verified),
+            expect_gateway_pubkey,
+            expect_url,
+            expect_policy_hash,
+        } => verify_service(
+            deps,
+            info,
+            service_id,
+            verified,
+            ServicePins {
+                gateway_pubkey: expect_gateway_pubkey,
+                url: expect_url,
+                policy_hash: expect_policy_hash,
+            },
+        ),
         ExecuteMsg::Report {
             service_id,
             agent_pubkey,
@@ -1100,23 +1115,66 @@ fn submit_receipt(
     ))
 }
 
+/// What the admin saw when checking a service (VerifyService `expect_*`).
+struct ServicePins {
+    gateway_pubkey: Option<String>,
+    url: Option<String>,
+    policy_hash: Option<String>,
+}
+
 fn verify_service(
     deps: DepsMut,
     info: MessageInfo,
     service_id: String,
     verified: bool,
+    pins: ServicePins,
 ) -> Result<Response, ContractError> {
     only_admin(deps.as_ref(), &info.sender)?;
     let mut service = SERVICES
         .may_load(deps.storage, &service_id)?
         .ok_or(ContractError::ServiceNotFound)?;
+    // stored hex is lowercase; compare pins case-insensitively
+    let changed = |field: &str| ContractError::ServiceChanged {
+        field: field.to_string(),
+    };
+    if let Some(pk) = &pins.gateway_pubkey {
+        if !pk.eq_ignore_ascii_case(&service.gateway_pubkey) {
+            return Err(changed("gateway_pubkey"));
+        }
+    }
+    if let Some(url) = &pins.url {
+        if *url != service.url {
+            return Err(changed("url"));
+        }
+    }
+    if let Some(h) = &pins.policy_hash {
+        if !h.eq_ignore_ascii_case(&service.policy_hash) {
+            return Err(changed("policy_hash"));
+        }
+    }
     service.verified = verified;
     SERVICES.save(deps.storage, &service_id, &service)?;
     Ok(Response::new().add_event(
         Event::new("service_verify")
             .add_attribute("service_id", service_id)
-            .add_attribute("verified", verified.to_string()),
+            .add_attribute("verified", verified.to_string())
+            .add_attribute(
+                "pinned",
+                (pins.gateway_pubkey.is_some() || pins.url.is_some() || pins.policy_hash.is_some()).to_string(),
+            ),
     ))
+}
+
+/// The DID an agent's reports charge: the one stored on the agent, or, for
+/// agents stored before 0.3.0, the owner's current DID.
+fn agent_did(storage: &dyn Storage, agent: &Agent) -> StdResult<String> {
+    if !agent.did_hash.is_empty() {
+        return Ok(agent.did_hash.clone());
+    }
+    Ok(PRINCIPALS
+        .may_load(storage, &agent.owner)?
+        .map(|p| p.did_hash)
+        .unwrap_or_default())
 }
 
 fn report(
@@ -1134,32 +1192,10 @@ fn report(
         .may_load(deps.storage, &pk)?
         .ok_or(ContractError::AgentNotFound)?;
 
-    let id = REPORT_SEQ.load(deps.storage)? + 1;
-    REPORT_SEQ.save(deps.storage, &id)?;
-    REPORTS.save(
-        deps.storage,
-        id,
-        &Report {
-            service_id: service_id.clone(),
-            agent: pk.clone(),
-            owner: agent.owner.clone(),
-            evidence_hash: evidence_hash.clone(),
-            at: env.block.time,
-        },
-    )?;
-
     // Anti-griefing: a report costs reputation only when the service is
     // verified by the admin, and at most once per (service, DID, UTC day).
     // The strike lands on the human's DID, wherever the DID is bound now.
-    let did_hash = if agent.did_hash.is_empty() {
-        // agents stored before 0.3.0: the owner's current DID
-        PRINCIPALS
-            .may_load(deps.storage, &agent.owner)?
-            .map(|p| p.did_hash)
-            .unwrap_or_default()
-    } else {
-        agent.did_hash.clone()
-    };
+    let did_hash = agent_did(deps.storage, &agent)?;
     let day = env.block.time.seconds() / DAY_SECS;
     let strike_key = (service_id.as_str(), did_hash.as_str(), day);
     // An agent of an address the admin unbound from this DID (a squatter) never
@@ -1175,6 +1211,23 @@ fn report(
         })?;
     }
 
+    let id = REPORT_SEQ.load(deps.storage)? + 1;
+    REPORT_SEQ.save(deps.storage, &id)?;
+    REPORTS.save(
+        deps.storage,
+        id,
+        &Report {
+            service_id: service_id.clone(),
+            agent: pk.clone(),
+            owner: agent.owner.clone(),
+            evidence_hash: evidence_hash.clone(),
+            at: env.block.time,
+            did_hash: did_hash.clone(),
+            counted: Some(counted),
+            voided: false,
+        },
+    )?;
+
     Ok(Response::new().add_event(
         Event::new("report")
             .add_attribute("service_id", service_id)
@@ -1183,6 +1236,78 @@ fn report(
             .add_attribute("evidence_hash", evidence_hash)
             .add_attribute("id", id.to_string())
             .add_attribute("counted", counted.to_string()),
+    ))
+}
+
+fn void_report(deps: DepsMut, env: Env, info: MessageInfo, id: u64) -> Result<Response, ContractError> {
+    only_admin(deps.as_ref(), &info.sender)?;
+    let mut rep = REPORTS
+        .may_load(deps.storage, id)?
+        .ok_or(ContractError::ReportNotFound)?;
+    if rep.voided {
+        return Err(ContractError::ReportVoided);
+    }
+    let did_hash = if !rep.did_hash.is_empty() {
+        rep.did_hash.clone()
+    } else {
+        // reports filed before 0.4.0 did not store the DID
+        match AGENTS.may_load(deps.storage, &rep.agent)? {
+            Some(agent) => agent_did(deps.storage, &agent)?,
+            None => String::new(),
+        }
+    };
+    let day = rep.at.seconds() / DAY_SECS;
+    let strike_key = (rep.service_id.as_str(), did_hash.as_str(), day);
+    // before 0.4.0 a report did not record whether it counted: it did if the
+    // (service, DID, day) strike is still there (one strike per key, so voiding
+    // a second report of that key finds none and gives nothing back twice)
+    let counted = !did_hash.is_empty()
+        && match rep.counted {
+            Some(c) => c && DID_STRIKES.has(deps.storage, strike_key),
+            None => DID_STRIKES.has(deps.storage, strike_key),
+        };
+    if counted {
+        // a later report against the same DID that day may count again
+        DID_STRIKES.remove(deps.storage, strike_key);
+        bump_did(deps.storage, &did_hash, env.block.time, |r| {
+            r.reports_against = r.reports_against.saturating_sub(1)
+        })?;
+    }
+    rep.voided = true;
+    if rep.did_hash.is_empty() {
+        rep.did_hash.clone_from(&did_hash);
+    }
+    REPORTS.save(deps.storage, id, &rep)?;
+    Ok(Response::new().add_event(
+        Event::new("report_void")
+            .add_attribute("id", id.to_string())
+            .add_attribute("service_id", rep.service_id)
+            .add_attribute("did_hash", did_hash)
+            .add_attribute("uncounted", counted.to_string())
+            .add_attribute("admin", info.sender),
+    ))
+}
+
+fn allow_rebind(
+    deps: DepsMut,
+    info: MessageInfo,
+    did_hash: String,
+    addr: String,
+) -> Result<Response, ContractError> {
+    only_admin(deps.as_ref(), &info.sender)?;
+    let did_hash = did_hash.to_ascii_lowercase();
+    check_hex64(&did_hash, "did_hash")?;
+    let addr = deps.api.addr_validate(&addr)?;
+    let key = (did_hash.as_str(), &addr);
+    if !UNBOUND_FROM.has(deps.storage, key) {
+        return Err(ContractError::NotUnbound);
+    }
+    UNBOUND_FROM.remove(deps.storage, key);
+    Ok(Response::new().add_event(
+        Event::new("rebind_allowed")
+            .add_attribute("did_hash", did_hash)
+            .add_attribute("addr", addr)
+            .add_attribute("admin", info.sender),
     ))
 }
 
@@ -1381,6 +1506,7 @@ pub fn query(deps: Deps, env: Env, msg: QueryMsg) -> StdResult<Binary> {
             let owner = deps.api.addr_validate(&owner)?;
             to_json_binary(&reputation_view(deps, &env, &owner)?)
         }
+        QueryMsg::Report { id } => to_json_binary(&REPORTS.may_load(deps.storage, id)?),
     }
 }
 

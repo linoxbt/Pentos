@@ -89,6 +89,16 @@ pub struct Report {
     pub owner: Addr,
     pub evidence_hash: String,
     pub at: Timestamp,
+    /// The DID the report was filed against (0.4.0; empty on older reports).
+    #[serde(default)]
+    pub did_hash: String,
+    /// Whether it struck the DID (0.4.0; None on older reports, where VoidReport
+    /// works it out from the strike record).
+    #[serde(default)]
+    pub counted: Option<bool>,
+    /// Set by VoidReport (0.4.0).
+    #[serde(default)]
+    pub voided: bool,
 }
 
 pub const CONFIG: Item<Config> = Item::new("cfg");
