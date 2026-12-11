@@ -5,3 +5,4 @@ next-env.d.ts
 agents*.json
 .runs
 .smoke
+.smoke-testnet

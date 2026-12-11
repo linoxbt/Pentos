@@ -13,7 +13,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p scripts/tsconfig.json",
     "e2e": "tsx scripts/e2e.ts",
-    "e2e:console": "tsx scripts/console-smoke.ts"
+    "e2e:console": "tsx scripts/console-smoke.ts",
+    "e2e:testnet": "tsx scripts/testnet-e2e.ts"
   },
   "dependencies": {
     "@cosmjs/cosmwasm-stargate": "^0.38.1",
