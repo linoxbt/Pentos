@@ -1,54 +1,27 @@
 'use client';
-import { useState, type ReactNode } from 'react';
-import { config } from '@/lib/config';
+import type { ReactNode } from 'react';
 import { useWallet } from '@/lib/wallet';
-import { Button, Card, ErrorLine, Field, inputCls } from './ui';
+import { Card } from './ui';
+import { WalletList } from './wallet';
 
 export function ConnectPanel() {
   const w = useWallet();
-  const [mnemonic, setMnemonic] = useState('');
-  return (
-    <Card title="Connect">
-      <div className="space-y-3">
-        <p className="text-sm text-muted">
-          Connect the wallet that holds your ME ID. In the ME Pass browser that is the ME Pass wallet; in Keplr, import the ME Pass mnemonic.
+  if (w.status === 'restoring') {
+    return (
+      <Card title="Wallet">
+        <p className="flex items-center gap-2 text-sm text-muted" aria-live="polite">
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-line-strong border-t-brand" aria-hidden />
+          Reconnecting your wallet…
         </p>
-        {w.providers.map((p) => (
-          <Button key={p.id + p.name} className="w-full" busy={w.connecting} onClick={() => void w.connect(p)}>
-            Connect {p.name}
-          </Button>
-        ))}
-        {w.providers.length === 0 && (
-          <p className="text-sm text-muted">
-            No wallet found. Open this page in the ME Pass browser, or install{' '}
-            <a className="underline" href="https://www.keplr.app/get" target="_blank" rel="noreferrer">
-              Keplr
-            </a>
-            .
-          </p>
-        )}
-        {config.devSigner && (
-          <details className="rounded-xl border border-amber-200 p-3" open={w.providers.length === 0}>
-            <summary className="cursor-pointer text-sm text-amber-700">Devnet mnemonic signer</summary>
-            <div className="mt-3 space-y-2">
-              <Field label="Mnemonic" hint="Throwaway devnet keys only. Kept in memory, never stored.">
-                <textarea
-                  className={`${inputCls} min-h-20 py-2 font-mono text-sm`}
-                  value={mnemonic}
-                  onChange={(e) => setMnemonic(e.target.value)}
-                  autoComplete="off"
-                  spellCheck={false}
-                  name="dev-mnemonic"
-                />
-              </Field>
-              <Button variant="ghost" className="w-full" busy={w.connecting} disabled={mnemonic.trim().split(/\s+/).length < 12} onClick={() => void w.connectDev(mnemonic)}>
-                Use mnemonic
-              </Button>
-            </div>
-          </details>
-        )}
-        <ErrorLine error={w.error} />
-      </div>
+      </Card>
+    );
+  }
+  return (
+    <Card title="Connect your wallet">
+      <p className="mb-3 text-sm text-ink-2">
+        The console acts for the ME ID in your wallet: it binds it, registers your agents, sets their allowance and can revoke them all.
+      </p>
+      <WalletList />
     </Card>
   );
 }

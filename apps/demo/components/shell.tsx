@@ -3,8 +3,6 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { config } from '@/lib/config';
-import { shortKey } from '@/lib/msgs';
-import { useWallet } from '@/lib/wallet';
 
 const I = {
   bind: 'M9 12.5l2 2 4-4.5M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z',
@@ -32,7 +30,6 @@ function Icon({ d, className = '' }: { d: string; className?: string }) {
 
 export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname() || '/console';
-  const w = useWallet();
   const isActive = (href: string) => (href === '/console' ? path === '/console' || path === '/console/' : path.startsWith(href));
   const current = TABS.find((t) => isActive(t.href)) ?? TABS[0];
   const chainReady = Boolean(config.chain.rpc && config.chain.contract);
@@ -73,26 +70,13 @@ export function Shell({ children }: { children: ReactNode }) {
               <span className={`h-1.5 w-1.5 rounded-full ${chainReady ? 'bg-emerald-500' : 'bg-amber-400'}`} />
               {config.chain.chainId}
             </span>
-            {w.address && (
-              <button
-                onClick={w.disconnect}
-                className="flex items-center gap-2 whitespace-nowrap rounded-full border border-line bg-surface px-3 py-1 text-xs hover:border-line-strong"
-                title={`Disconnect ${w.address}`}
-                aria-label="Disconnect wallet"
-              >
-                <span className="hidden text-muted sm:inline">{w.walletName}</span>
-                <span className="font-mono text-ink" data-testid="header-address">
-                  {shortKey(w.address, 8)}
-                </span>
-              </button>
-            )}
           </div>
         </div>
         <main className="mx-auto w-full max-w-2xl flex-1 space-y-4 px-4 py-5 pb-28 lg:px-6 lg:pb-8">
           {!chainReady && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800" data-testid="no-chain">
-              Not connected to a chain yet: the ME testnet deployment is pending, so binding, agents, payments and the kill
-              switch can&apos;t be used here. Everything has been run end to end on a local devnet (see the README).
+              This build is not configured for a chain (no RPC or contract address), so binding, agents, payments and the kill
+              switch can&apos;t be used here.
             </div>
           )}
           {children}

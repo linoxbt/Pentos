@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest';
+import { REMEMBER_KEY, WALLETS, friendlyWalletError, isMobileUa, rememberWallet, rememberedWallet, shortAddress, trimDecimals } from '@/lib/wallets';
+import { detectProviders } from '@/lib/providers';
+
+class MemStore {
+  m = new Map<string, string>();
+  getItem(k: string) {
+    return this.m.get(k) ?? null;
+  }
+  setItem(k: string, v: string) {
+    this.m.set(k, v);
+  }
+  removeItem(k: string) {
+    this.m.delete(k);
+  }
+}
+
+describe('remembered wallet', () => {
+  it('stores only the wallet id, and forgets it on disconnect', () => {
+    const s = new MemStore();
+    rememberWallet('keplr', s);
+    expect(s.m.get(REMEMBER_KEY)).toBe('keplr');
+    expect(rememberedWallet(s)).toBe('keplr');
+    rememberWallet(null, s);
+    expect(rememberedWallet(s)).toBeNull();
+  });
+  it('ignores a stored value that is not a known wallet', () => {
+    const s = new MemStore();
+    s.setItem(REMEMBER_KEY, 'metamask');
+    expect(rememberedWallet(s)).toBeNull();
+  });
+  it('survives storage that throws (private mode)', () => {
+    const bad = {
+      getItem: () => {
+        throw new Error('denied');
+      },
+      setItem: () => {
+        throw new Error('denied');
+      },
+      removeItem: () => {
+        throw new Error('denied');
+      },
+    };
+    expect(() => rememberWallet('leap', bad)).not.toThrow();
+    expect(rememberedWallet(bad)).toBeNull();
+  });
+});
+
+describe('wallet error wording', () => {
+  it('a declined request says so plainly', () => {
+    expect(friendlyWalletError(new Error('Request rejected'), 'Keplr')).toBe('You declined the request in Keplr. Try again when you are ready.');
+    expect(friendlyWalletError(new Error('User denied the request'), 'Leap')).toMatch(/^You declined the request in Leap/);
+  });
+  it('locked wallets and unknown chains get an actionable sentence', () => {
+    expect(friendlyWalletError(new Error('Keyring is locked'), 'Keplr')).toBe('Keplr is locked. Unlock it and try again.');
+    expect(friendlyWalletError(new Error('There is no chain info for mechain_400-1'), 'ME Pass')).toMatch(/does not know the ME Hub testnet/);
+  });
+  it('a wrong address prefix is passed through unchanged', () => {
+    const msg = 'Expected a me1… address, got cosmos1abc';
+    expect(friendlyWalletError(new Error(msg), 'Keplr')).toBe(msg);
+  });
+  it('anything else keeps the original message, named after the wallet', () => {
+    expect(friendlyWalletError(new Error('boom'), 'Leap')).toBe('Leap: boom');
+    expect(friendlyWalletError(undefined, 'Leap')).toBe('Leap: Unknown error');
+  });
+});
+
+describe('display helpers', () => {
+  it('shortens addresses and trims balances', () => {
+    expect(shortAddress('me1g0zwytrxqkkjx4p7c0zfkqu4r734kxp6sce6cl', 5, 4)).toBe('me1g0…e6cl');
+    expect(shortAddress('me1short')).toBe('me1short');
+    expect(trimDecimals('2.59989999')).toBe('2.5998');
+    expect(trimDecimals('3.10000000')).toBe('3.1');
+    expect(trimDecimals('0.00000000')).toBe('0');
+    expect(trimDecimals('12')).toBe('12');
+  });
+  it('recognises phone browsers', () => {
+    expect(isMobileUa('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)')).toBe(true);
+    expect(isMobileUa('Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile')).toBe(true);
+    expect(isMobileUa('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Chrome/130')).toBe(false);
+  });
+});
+
+describe('every wallet the picker lists can be detected', () => {
+  const fake = () => ({ enable: async () => {}, getOfflineSigner: () => ({}) as never });
+  it('ME Pass, Keplr and Leap ids match what detectProviders returns', () => {
+    const ids = detectProviders({ mepass: fake(), keplr: fake(), leap: fake(), navigator: { userAgent: 'Chrome' } } as never).map((p) => p.id);
+    expect(ids).toEqual(['mepass', 'keplr', 'leap']);
+    expect(WALLETS.map((w) => w.id)).toEqual(['mepass', 'keplr', 'leap']);
+  });
+  it('Keplr injected inside the ME Pass browser is offered as ME Pass', () => {
+    const [p] = detectProviders({ keplr: fake(), navigator: { userAgent: 'Mozilla/5.0 MEPass/1.2' } } as never);
+    expect(p?.id).toBe('mepass');
+  });
+});

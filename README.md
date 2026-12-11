@@ -363,7 +363,7 @@ One Next.js app ([`apps/demo`](apps/demo)) serves everything at one URL:
 | `/tickets`, `/events`, `/attendees`, `/.well-known/pentos.json`, `/pentos/v1/*` | TicketDrop's API behind the Pentos gateway |
 | `/admin/*`, `/api/live` | Demo control (Bearer `DEMO_ADMIN_TOKEN`) and the `/live` snapshot |
 
-The console is mobile-first (360 px) for the ME Pass in-app browser, and also works with Keplr or Leap on desktop:
+The console is mobile-first (360 px) for the ME Pass in-app browser, and also works with Keplr or Leap on desktop. The **Connect** button in the header (on every page) opens a wallet picker that shows which wallets this browser has and how to get the others; the choice is remembered (only the wallet name, in `localStorage`) and reconnected silently on the next visit, account switches in the wallet are followed, and the account menu shows the address, MEC balance and ME ID status:
 
 | Screen | What it does |
 |---|---|

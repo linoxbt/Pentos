@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 import { Shell } from '@/components/shell';
-import { WalletProvider } from '@/lib/wallet';
 
 export const metadata: Metadata = {
   title: 'Console · Pentos',
@@ -16,8 +15,6 @@ export const viewport: Viewport = {
 
 export default function ConsoleLayout({ children }: { children: ReactNode }) {
   return (
-    <WalletProvider>
-      <Shell>{children}</Shell>
-    </WalletProvider>
+    <Shell>{children}</Shell>
   );
 }

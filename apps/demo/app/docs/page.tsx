@@ -555,8 +555,9 @@ Human ──RevokeAll──▶ Contract ──wasm-revoke_all event──▶ Gat
           <Section id="console" eyebrow="Concepts" title="The human console">
             <p>
               <A href="/console">/console</A> is where a human manages their agents. It is built for a 360 px phone screen so it works inside the ME
-              Pass in-app browser, and it also works with Keplr or Leap on desktop. Every action is a transaction you sign in your wallet; Pentos never
-              holds your keys.
+              Pass in-app browser, and it also works with Keplr or Leap on desktop. Connect from the <strong>Connect</strong> button in the header: the
+              wallet is remembered and reconnected on your next visit, and switching accounts in the wallet switches the console too. Every action is a
+              transaction you sign in your wallet; Pentos never holds your keys.
             </p>
             <Table
               head={['Screen', 'What it does']}
