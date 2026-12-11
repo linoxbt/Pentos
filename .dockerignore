@@ -9,6 +9,7 @@ target
 !.env.example
 .devnet
 .claude
-apps
+apps/*
+!apps/demo
 contracts
 docs
