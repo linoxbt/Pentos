@@ -47,15 +47,21 @@ const incidents = [
 ];
 
 /* ---------- bento ---------- */
-function BentoCard({ title, body, tint, children, className = '' }: { title: string; body: string; tint: string; children: ReactNode; className?: string }) {
+function BentoCard({ title, body, tint, href, children, className = '' }: { title: string; body: string; tint: string; href: string; children: ReactNode; className?: string }) {
   return (
-    <div className={`flex flex-col justify-between overflow-hidden rounded-2xl border border-line p-6 ${tint} ${className}`}>
+    <Link
+      href={href}
+      className={`group flex flex-col justify-between overflow-hidden rounded-2xl border border-line p-6 transition hover:border-brand/40 hover:shadow-[0_14px_40px_-22px] hover:shadow-brand/60 ${tint} ${className}`}
+    >
       <div>
         <h3 className="text-lg font-semibold tracking-tight text-ink">{title}</h3>
         <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-muted">{body}</p>
+        <span className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-brand">
+          Learn more <span className="transition-transform group-hover:translate-x-0.5" aria-hidden>→</span>
+        </span>
       </div>
       <div className="mt-6">{children}</div>
-    </div>
+    </Link>
   );
 }
 
@@ -82,7 +88,7 @@ const faqs = [
   },
   {
     q: 'Is it live on the ME testnet?',
-    a: 'Not yet. Everything has run end to end on a local CosmWasm devnet (wasmd, with ME Hub’s address prefix and denom), three times with identical results. The testnet deployment is waiting on public RPC endpoints; until then this site shows the console, the published policy and a replay of a recorded devnet run on /live.',
+    a: 'Yes. The contract is deployed on the ME Hub testnet (mechain_400-1), the attestor and relayer are hosted, and TicketDrop on this site is registered and verified on-chain. The recorded runs come from a local devnet with ME Hub settings, three times with identical results; a testnet run needs two people with real ME IDs to bind and register agents.',
   },
 ];
 
@@ -214,19 +220,31 @@ export default function Home() {
           <h2 className="mx-auto mt-5 max-w-2xl text-3xl font-semibold tracking-tight text-ink sm:text-5xl sm:leading-[1.08]">
             From a verified human to a fleet with limits
           </h2>
-          <p className="mx-auto mt-4 max-w-xl text-muted">Four steps. The rules live in one contract on ME Hub; any service enforces them with one middleware.</p>
+          <p className="mx-auto mt-4 max-w-xl text-muted">
+            Four steps. The rules live in one contract on ME Hub; any service enforces them with one middleware.{' '}
+            <Link href="/docs#how-it-works" className="font-medium text-brand hover:underline">
+              Read the docs
+            </Link>
+          </p>
           <div className="mt-12 grid gap-4 text-left sm:grid-cols-2 lg:grid-cols-4">
             {[
-              { s: 'Step 1', t: 'Bind', b: 'Connect ME Pass. The attestor checks your ME ID and the contract binds one DID to one principal.' },
-              { s: 'Step 2', t: 'Register', b: 'Create up to 50 agent keys in one transaction, each with scopes, a daily cap and an expiry.' },
-              { s: 'Step 3', t: 'Gate', b: 'Agents sign every request. The gateway finds their human and charges one shared quota, atomically.' },
-              { s: 'Step 4', t: 'Revoke', b: 'One RevokeAll invalidates every agent. Gateways hear it on-chain and refuse them within a second.' },
+              { s: 'Step 1', t: 'Bind', h: '/docs#bind', b: 'Connect ME Pass. The attestor checks your ME ID and the contract binds one DID to one principal.' },
+              { s: 'Step 2', t: 'Register', h: '/docs#register', b: 'Create up to 50 agent keys in one transaction, each with scopes, a daily cap and an expiry.' },
+              { s: 'Step 3', t: 'Gate', h: '/docs#gate', b: 'Agents sign every request. The gateway finds their human and charges one shared quota, atomically.' },
+              { s: 'Step 4', t: 'Revoke', h: '/docs#revoke', b: 'One RevokeAll invalidates every agent. Gateways hear it on-chain and refuse them within a second.' },
             ].map((x, i) => (
-              <div key={x.t} className={`rounded-2xl border bg-surface p-6 ${i === 3 ? 'border-brand/50 shadow-[0_10px_30px_-15px] shadow-brand/40' : 'border-line'}`}>
+              <Link
+                key={x.t}
+                href={x.h}
+                className={`group rounded-2xl border bg-surface p-6 transition hover:border-brand/50 hover:shadow-[0_10px_30px_-15px] hover:shadow-brand/40 ${i === 3 ? 'border-brand/50 shadow-[0_10px_30px_-15px] shadow-brand/40' : 'border-line'}`}
+              >
                 <span className="rounded-md bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand">{x.s}</span>
                 <h3 className="mt-10 text-lg font-semibold text-ink">{x.t}</h3>
                 <p className="mt-1.5 text-sm leading-relaxed text-muted">{x.b}</p>
-              </div>
+                <span className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-brand">
+                  Read more <span className="transition-transform group-hover:translate-x-0.5" aria-hidden>→</span>
+                </span>
+              </Link>
             ))}
           </div>
         </div>
@@ -245,7 +263,7 @@ export default function Home() {
             <BentoCard
               className="md:col-span-2"
               tint="bg-gradient-to-br from-amber-50 to-orange-50/40"
-              title="Shared quota, per human"
+              href="/docs#quota" title="Shared quota, per human"
               body="Two tickets per human means two, whether they send one agent or fifty. One Lua script checks and charges the human and the agent counters together, so 200 concurrent requests never oversell."
             >
               <div className="grid gap-2 font-mono text-[12px] sm:grid-cols-2">
@@ -259,7 +277,7 @@ export default function Home() {
                 </div>
               </div>
             </BentoCard>
-            <BentoCard tint="bg-gradient-to-br from-violet-50 to-brand-soft" title="One kill switch" body="RevokeAll moves the human’s epoch. Every agent, every service, one transaction.">
+            <BentoCard tint="bg-gradient-to-br from-violet-50 to-brand-soft" href="/docs#kill-switch" title="One kill switch" body="RevokeAll moves the human’s epoch. Every agent, every service, one transaction.">
               <div className="rounded-xl border border-line bg-surface p-3 shadow-sm">
                 <div className="flex justify-between font-mono text-[11px] text-muted">
                   <span>broadcast</span>
@@ -272,7 +290,7 @@ export default function Home() {
                 <div className="mt-2 text-right font-mono text-sm font-medium text-brand">{RUN_STATS.killAllRun1} s</div>
               </div>
             </BentoCard>
-            <BentoCard tint="bg-gradient-to-br from-sky-50 to-white" title="Spending cap, enforced on-chain" body="Agents pay from the human’s MEC vault. The contract holds one daily cap across all of them.">
+            <BentoCard tint="bg-gradient-to-br from-sky-50 to-white" href="/docs#payments" title="Spending cap, enforced on-chain" body="Agents pay from the human’s MEC vault. The contract holds one daily cap across all of them.">
               <div className="rounded-xl border border-line bg-surface p-3 shadow-sm">
                 <div className="flex justify-between text-xs text-muted">
                   <span>Today</span>
@@ -284,7 +302,7 @@ export default function Home() {
                 <div className="mt-2 font-mono text-[11px] text-muted">50 pays → 10 land, 40 HumanCapExceeded</div>
               </div>
             </BentoCard>
-            <BentoCard tint="bg-gradient-to-br from-emerald-50 to-white" title="Receipts you can check" body="Each epoch’s usage becomes a Merkle root on-chain. Anyone verifies their own line with a proof.">
+            <BentoCard tint="bg-gradient-to-br from-emerald-50 to-white" href="/docs#receipts" title="Receipts you can check" body="Each epoch’s usage becomes a Merkle root on-chain. Anyone verifies their own line with a proof.">
               <div className="rounded-xl border border-line bg-surface p-3 font-mono text-[11px] shadow-sm">
                 <div className="flex justify-between">
                   <span className="text-muted">epoch 2994480</span>
@@ -293,7 +311,7 @@ export default function Home() {
                 <div className="mt-2 text-ink-2">my units 2 · total 4 · humans 2</div>
               </div>
             </BentoCard>
-            <BentoCard tint="bg-gradient-to-br from-rose-50 to-white" title="Reports and reputation" body="Out-of-scope calls are reported with evidence. Verified services lower the human’s score.">
+            <BentoCard tint="bg-gradient-to-br from-rose-50 to-white" href="/docs#reputation" title="Reports and reputation" body="Out-of-scope calls are reported with evidence. Verified services lower the human’s score.">
               <div className="rounded-xl border border-line bg-surface p-3 shadow-sm">
                 <div className="flex items-baseline justify-between">
                   <span className="text-xs text-muted">Reputation</span>
@@ -306,7 +324,7 @@ export default function Home() {
             </BentoCard>
           </div>
           <div className="mt-4 grid gap-4 md:grid-cols-2">
-            <BentoCard tint="bg-canvas" title="An MCP server for any agent" body="Claude and other MCP clients act under Pentos with signed fetch, quota and pay tools, and nothing that widens their own permissions.">
+            <BentoCard tint="bg-canvas" href="/docs#mcp" title="An MCP server for any agent" body="Claude and other MCP clients act under Pentos with signed fetch, quota and pay tools, and nothing that widens their own permissions.">
               <div className="flex flex-wrap gap-2 font-mono text-[12px]">
                 {['pentos_whoami', 'pentos_discover', 'pentos_fetch', 'pentos_quota', 'pentos_pay'].map((t) => (
                   <span key={t} className="rounded-lg border border-line bg-surface px-2.5 py-1 text-ink-2 shadow-sm">
@@ -315,7 +333,7 @@ export default function Home() {
                 ))}
               </div>
             </BentoCard>
-            <BentoCard tint="bg-canvas" title="Drop-in gateway" body="Express, Fastify and Next.js middleware. The policy hash is checked against the chain at boot.">
+            <BentoCard tint="bg-canvas" href="/docs#gateway" title="Drop-in gateway" body="Express, Fastify and Next.js middleware. The policy hash is checked against the chain at boot.">
               <pre className="overflow-x-auto rounded-xl border border-line bg-surface p-3 font-mono text-[12px] leading-relaxed text-ink-2 shadow-sm">
                 <span className="text-brand">const</span> guard = <span className="text-brand">await</span> createPentosGuard(&#123; policy, chain &#125;);
                 {'\n'}app.use(pentosExpress(guard));
@@ -340,13 +358,18 @@ export default function Home() {
               assertion passed and the outcomes matched exactly.
             </p>
             <ul className="mt-6 space-y-2 text-sm text-ink-2">
-              <Check>Every transaction hash is in the README run records</Check>
+              <Check>Every scene and transaction hash is published</Check>
               <Check>Same-day reruns repeat: quotas reset, caps follow today&apos;s spend</Check>
               <Check>The MCP agent is refused at the human&apos;s limit too</Check>
             </ul>
-            <a href={`${REPO}#run-records`} className="mt-8 inline-block rounded-xl bg-brand px-5 py-3 text-[15px] font-medium text-white hover:bg-brand-600">
-              See the run records
-            </a>
+            <div className="mt-8 flex flex-wrap gap-3">
+              <Link href="/docs#run-records" className="rounded-xl bg-brand px-5 py-3 text-[15px] font-medium text-white hover:bg-brand-600">
+                See the run records
+              </Link>
+              <Link href="/live" className="rounded-xl border border-brand/40 bg-surface px-5 py-3 text-[15px] font-medium text-brand hover:border-brand">
+                Watch a replay
+              </Link>
+            </div>
           </div>
           <div className="rounded-3xl bg-gradient-to-br from-violet-500 via-fuchsia-400 to-amber-300 p-6 sm:p-10">
             <div className="rounded-2xl bg-surface p-5 shadow-xl">
@@ -407,9 +430,9 @@ export default function Home() {
             <Link href="/console" className="rounded-xl bg-brand px-5 py-3 text-[15px] font-medium text-white hover:bg-brand-600">
               Open the console
             </Link>
-            <a href={REPO} className="rounded-xl bg-white/10 px-5 py-3 text-[15px] font-medium text-white hover:bg-white/15">
-              Read the source
-            </a>
+            <Link href="/docs" className="rounded-xl bg-white/10 px-5 py-3 text-[15px] font-medium text-white hover:bg-white/15">
+              Read the docs
+            </Link>
           </div>
         </div>
       </section>
@@ -420,8 +443,8 @@ export default function Home() {
           <div className="grid gap-8 text-sm sm:grid-cols-4">
             {[
               { h: 'Product', l: [['Overview', '/'], ['Console', '/console'], ['TicketDrop', '/ticketdrop'], ['Live', '/live']] },
-              { h: 'Developers', l: [['GitHub', REPO], ['Runbook', `${REPO}/blob/main/docs/RUNBOOK.md`], ['Error codes', `${REPO}/blob/main/docs/ERRORS.md`]] },
-              { h: 'Protocol', l: [['Gateway', `${REPO}/tree/main/packages/gateway`], ['Agent SDK', `${REPO}/tree/main/packages/agent`], ['MCP server', `${REPO}/tree/main/packages/mcp`]] },
+              { h: 'Developers', l: [['Docs', '/docs'], ['Quickstart', '/docs#quickstart'], ['Error codes', '/docs#errors'], ['GitHub', REPO]] },
+              { h: 'Protocol', l: [['Gateway', '/docs#gateway'], ['Agent SDK', '/docs#sdk'], ['MCP server', '/docs#mcp'], ['Contract', '/docs#contract']] },
               { h: 'Hackathon', l: [['MetaEarth HARBOR 2026', REPO], ['Submission', `${REPO}/blob/main/docs/SUBMISSION.md`]] },
             ].map((col) => (
               <div key={col.h}>
@@ -451,8 +474,8 @@ export default function Home() {
           <div className="mt-10 flex flex-wrap justify-between gap-2 pb-8 text-xs text-white/50">
             <span>MIT licensed · built for MetaEarth HARBOR 2026</span>
             <span className="flex items-center gap-1.5">
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-              Devnet verified · testnet pending
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              Live on ME Hub testnet
             </span>
           </div>
         </div>

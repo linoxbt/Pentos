@@ -8,6 +8,7 @@ const LINKS = [
   { href: '/console', label: 'Console' },
   { href: '/ticketdrop', label: 'TicketDrop' },
   { href: '/live', label: 'Live' },
+  { href: '/docs', label: 'Docs' },
 ] as const;
 
 /** One navigation bar for the whole app, on every page. */
@@ -19,15 +20,15 @@ export function SiteNav() {
       <div className="mx-auto flex h-full max-w-6xl items-center gap-3 px-4 sm:px-6">
         <Link href="/" className="flex shrink-0 items-center gap-2 text-ink" aria-label="Pentos home">
           <PentosMark className="h-6 w-6 text-brand" />
-          <span className="text-[17px] font-semibold tracking-tight max-[379px]:hidden">Pentos</span>
+          <span className="text-[17px] font-semibold tracking-tight max-[479px]:hidden">Pentos</span>
         </Link>
-        <nav className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto sm:justify-center sm:gap-1" aria-label="Main">
+        <nav className="flex min-w-0 flex-1 items-center overflow-x-auto min-[400px]:gap-0.5 sm:justify-center sm:gap-1" aria-label="Main">
           {LINKS.map((l) => (
             <Link
               key={l.href}
               href={l.href}
               aria-current={isActive(l.href) ? 'page' : undefined}
-              className={`shrink-0 rounded-lg px-2 py-1.5 text-[13px] transition-colors sm:px-3 sm:text-sm ${
+              className={`shrink-0 rounded-lg px-1.5 py-1.5 text-[13px] transition-colors max-[359px]:px-1 max-[359px]:text-[12px] min-[480px]:px-2 sm:px-3 sm:text-sm ${
                 isActive(l.href) ? 'font-medium text-ink' : 'text-muted hover:text-ink'
               }`}
             >
