@@ -14,7 +14,7 @@ change.
 | Relayer | `https://relayer-production-77076a56.up.railway.app` (`/v1/status` shows its balance), `me1g0zwytrxqkkjx4p7c0zfkqu4r734kxp6sce6cl` |
 | Redis | Railway project **pentos**, reached by the web app through the TCP proxy |
 | Web app (Netlify copy) | `https://pentos-app.netlify.app`, same settings and shared Redis; agents refuse it because TicketDrop is registered at the Vercel URL |
-| Web app (Vercel) | `https://pentos-devstation.vercel.app`, Vercel project **pentos** (team Devstation), built from `main` with the same testnet settings. `OPERATOR_MNEMONIC`, `REDIS_URL` and `DEMO_ADMIN_TOKEN` are Sensitive variables there, so it shares the Netlify site's Redis, operator key and ticket state. TicketDrop's registered URL is this Vercel site (UpdatePolicy tx `A8D60D57…8475`, re-verified with pins in tx `94AD4797…3D40`), so agents using the SDK call Vercel and refuse the Netlify origin |
+| Web app (Vercel) | `https://pentos-linoxbt1.vercel.app`, Vercel project **pentos** (team Linoxbt, `linoxbt1`), built from `main` with the same testnet settings. `OPERATOR_MNEMONIC`, `REDIS_URL` and `DEMO_ADMIN_TOKEN` are Sensitive variables there, so it shares the Netlify site's Redis, operator key and ticket state. TicketDrop's registered URL is this Vercel site (UpdatePolicy tx `0F97F3EE…3086`, re-verified with pins in tx `1BEB7483…274A`), so agents using the SDK call Vercel and refuse the Netlify origin |
 
 Every tx hash is in [`deployments/testnet.json`](../deployments/testnet.json). The deployer (contract admin) and
 operator mnemonics, the demo admin token and the Redis password are kept as Railway project variables
@@ -38,7 +38,7 @@ pnpm --filter @pentos/attestor probe:meid me1... --rest https://beta-hub-1317.ex
 # 2. Will the hosted attestor sign for it? (the signature is only usable by that address's wallet)
 curl -X POST https://attestor-production-5ed7e712.up.railway.app/v1/attest \
   -H 'content-type: application/json' -d '{"address":"me1..."}'
-# 3. Full flow: open https://pentos-devstation.vercel.app/console with ME Pass or Keplr on an ME ID address,
+# 3. Full flow: open https://pentos-linoxbt1.vercel.app/console with ME Pass or Keplr on an ME ID address,
 #    bind, register agents, set a cap, deposit, then revoke.
 ```
 

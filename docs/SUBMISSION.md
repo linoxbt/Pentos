@@ -55,7 +55,7 @@ kill switch stops all 50. `/live` shows it in split screen.
 | Project description (above), in English | Done |
 | Repo link, final commit hash, run instructions; reviewer access if private | Run instructions in the README; link and hash at submit time |
 | Video, 3 to 5 min, English narration or subtitles (script: spec 24) | To record; against the testnet once ME publishes an endpoint, otherwise against the local devnet |
-| Experience mode: console and TicketDrop URLs, plus local run steps | One URL: https://pentos-devstation.vercel.app (console at `/console`, TicketDrop at `/ticketdrop` and `/live`), wired to the ME Hub testnet; TicketDrop is registered on-chain at that URL. `/live` can also replay a recorded devnet run ("Replay recorded run"). Local run steps: README and [DEVNET.md](DEVNET.md) |
+| Experience mode: console and TicketDrop URLs, plus local run steps | One URL: https://pentos-linoxbt1.vercel.app (console at `/console`, TicketDrop at `/ticketdrop` and `/live`), wired to the ME Hub testnet; TicketDrop is registered on-chain at that URL. `/live` can also replay a recorded devnet run ("Replay recorded run"). Local run steps: README and [DEVNET.md](DEVNET.md) |
 | Run records: code ID, contract, tx hashes for bind, register, pay, revoke_all, receipt, report | Devnet: README **Run records** (from `deployments/devnet-runs.json`). Testnet: not run yet; `PENTOS_ENV_FILE=<testnet env> pnpm --filter @pentos/demo e2e` writes `deployments/<chain>-runs.json` |
 | Commit history inside the event window | Yes |
 | Submitted by 20 Dec (buffer); hard deadline 21 Dec 15:59 UTC | Pending |
@@ -64,7 +64,7 @@ kill switch stops all 50. `/live` shows it in split screen.
 
 Pentos 0.4.0 is deployed on `mechain_400-1` (contract
 `me1z6lp7ddyvdcufvm4rw2xe2ppsgctvymjrk0n6anprxchu0ult2kstwnk5j`), TicketDrop is registered and verified there, and
-the attestor, relayer and Redis are hosted on Railway behind https://pentos-devstation.vercel.app (see
+the attestor, relayer and Redis are hosted on Railway behind https://pentos-linoxbt1.vercel.app (see
 [RUNBOOK.md](RUNBOOK.md#live-deployment-me-hub-testnet-2026-12-10)). The hosted attestor signs for real ME ID
 holders and refuses other addresses, and the live gateway checks agents against the testnet contract.
 
