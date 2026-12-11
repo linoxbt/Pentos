@@ -26,8 +26,8 @@ export const WALLETS: readonly WalletMeta[] = [
     id: 'mepass',
     name: 'ME Pass',
     blurb: 'Holds your ME ID',
-    // ME Pass documents no link that opens a web page inside the app, and its in-app
-    // signing (the ME Open Platform JSBridge) is only enabled for listed mini apps
+    // ME Pass documents no link that opens a web page inside the app. Inside the app, a listed
+    // mini app signs through the ME Open Platform JSBridge (lib/mepass-bridge.ts, docs/MEPASS.md)
     desktopNote: 'Phone app only',
     phoneNote: 'Not available in a browser yet',
     logo: '/wallets/mepass.png',

@@ -1,10 +1,11 @@
 'use client';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { SigningCosmWasmClient } from '@cosmjs/cosmwasm-stargate';
 import type { OfflineSigner } from '@cosmjs/proto-signing';
 import { keplrChainInfo } from '@pentos/shared';
 import { config } from './config';
-import { signingClient } from './chain';
+import { signingClient, type ContractSigner } from './chain';
+import { explainBridgeError, getUserInfo, openBridge, type BridgeWin } from './mepass-bridge';
+import { mePassSigner } from './mepass-signer';
 import { umecToMec } from './msgs';
 import { detectProviders, keepAppFee, type DetectedProvider } from './providers';
 import { WALLETS, friendlyWalletError, rememberWallet, rememberedWallet, walletMeta, type WalletId } from './wallets';
@@ -18,7 +19,7 @@ interface WalletState {
   address: string | null;
   kind: WalletKind | null;
   walletName: string | null;
-  client: SigningCosmWasmClient | null;
+  client: ContractSigner | null;
   status: WalletStatus;
   /** true while a connect the user asked for is waiting on the wallet */
   connecting: boolean;
@@ -58,7 +59,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const [address, setAddress] = useState<string | null>(null);
   const [kind, setKind] = useState<WalletKind | null>(null);
   const [walletName, setWalletName] = useState<string | null>(null);
-  const [client, setClient] = useState<SigningCosmWasmClient | null>(null);
+  const [client, setClient] = useState<ContractSigner | null>(null);
   const [status, setStatus] = useState<WalletStatus>('idle');
   const [pending, setPending] = useState<WalletKind | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,11 +71,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   /** bumped on every connect/disconnect so a slow connect that lost the race cannot overwrite a newer state */
   const generation = useRef(0);
 
-  const attach = useCallback(async (signer: OfflineSigner, k: WalletKind, name: string, gen: number) => {
-    const [acct] = await signer.getAccounts();
-    if (!acct) throw new Error('The wallet returned no account');
-    if (!acct.address.startsWith(`${config.chain.prefix}1`)) throw new Error(`Expected a ${config.chain.prefix}1… address, got ${acct.address}`);
-    const c = await signingClient(signer);
+  /** Make c the live signer, unless a newer connect or a disconnect happened meanwhile. */
+  const commit = useCallback((c: ContractSigner, addr: string, k: WalletKind, name: string, gen: number) => {
     if (gen !== generation.current) {
       c.disconnect();
       return false;
@@ -83,12 +81,37 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       old?.disconnect();
       return c;
     });
-    setAddress(acct.address);
+    setAddress(addr);
     setKind(k);
     setWalletName(name);
     setStatus('connected');
     return true;
   }, []);
+
+  const attach = useCallback(
+    async (signer: OfflineSigner, k: WalletKind, name: string, gen: number) => {
+      const [acct] = await signer.getAccounts();
+      if (!acct) throw new Error('The wallet returned no account');
+      if (!acct.address.startsWith(`${config.chain.prefix}1`)) throw new Error(`Expected a ${config.chain.prefix}1… address, got ${acct.address}`);
+      return commit(await signingClient(signer), acct.address, k, name, gen);
+    },
+    [commit],
+  );
+
+  /** Inside the ME Pass app: ask the app who is logged in; it signs each tx itself. */
+  const attachBridge = useCallback(
+    async (k: WalletKind, name: string, gen: number) => {
+      const bridge = openBridge(window as unknown as BridgeWin);
+      try {
+        const user = await getUserInfo(bridge, config.chain.prefix);
+        return commit(mePassSigner(bridge, user.address), user.address, k, name, gen);
+      } catch (e) {
+        bridge.close();
+        throw e;
+      }
+    },
+    [commit],
+  );
 
   const clear = useCallback(() => {
     setClient((old) => {
@@ -114,17 +137,23 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       setPending(mode === 'user' ? p.id : null);
       setError(null);
       try {
-        if (p.provider.experimentalSuggestChain) await p.provider.experimentalSuggestChain(keplrChainInfo(config.chain));
-        keepAppFee(p.provider);
-        await p.provider.enable(config.chain.chainId);
-        if (gen !== generation.current) return;
-        const ok = await attach(p.provider.getOfflineSigner(config.chain.chainId), p.id, p.name, gen);
+        let ok: boolean;
+        if (p.via === 'bridge') {
+          ok = await attachBridge(p.id, p.name, gen);
+        } else {
+          if (p.provider.experimentalSuggestChain) await p.provider.experimentalSuggestChain(keplrChainInfo(config.chain));
+          keepAppFee(p.provider);
+          await p.provider.enable(config.chain.chainId);
+          if (gen !== generation.current) return;
+          ok = await attach(p.provider.getOfflineSigner(config.chain.chainId), p.id, p.name, gen);
+        }
         if (!ok) return;
         last.current = p;
         rememberWallet(p.id);
         if (mode === 'user') setPickerOpen(false);
       } catch (e) {
         if (gen !== generation.current) return;
+        const why = p.via === 'bridge' ? explainBridgeError(e) : friendlyWalletError(e, p.name);
         if (mode === 'restore') {
           // a remembered wallet that will not reconnect quietly: forget it, show the normal Connect button
           rememberWallet(null);
@@ -132,16 +161,16 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         } else if (mode === 'account') {
           // never keep signing as the previous account
           clear();
-          setError(`The ${p.name} account changed and could not be reconnected: ${friendlyWalletError(e, p.name)}`);
+          setError(`The ${p.name} account changed and could not be reconnected: ${why}`);
         } else {
           setStatus(address ? 'connected' : 'idle');
-          setError(friendlyWalletError(e, p.name));
+          setError(why);
         }
       } finally {
         if (gen === generation.current) setPending(null);
       }
     },
-    [attach, clear, address],
+    [attach, attachBridge, clear, address],
   );
 
   // Detect providers (some inject late) and silently restore a remembered wallet.
@@ -153,6 +182,12 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     const scan = () => {
       const found = detectProviders();
       setProviders(found);
+      // inside the ME Pass app the user is already logged in: connect without asking
+      const inApp = found.find((f) => f.via === 'bridge');
+      if (inApp && !restored) {
+        restored = true;
+        void open(inApp, 'restore');
+      }
       if (remembered && !restored) {
         const p = found.find((f) => f.id === remembered);
         if (p) {
@@ -165,7 +200,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       if (Date.now() - started < DETECT_WINDOW_MS) timer = setTimeout(scan, 400);
     };
     scan();
-    if (remembered) setStatus('restoring');
+    if (remembered && !restored) setStatus('restoring');
     const settle = setTimeout(() => setStatus((s) => (s === 'restoring' && !restored ? 'idle' : s)), DETECT_WINDOW_MS + 100);
     return () => {
       clearTimeout(timer);
@@ -180,7 +215,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     const events = [...new Set(WALLETS.map((w) => w.keystoreEvent).filter((e): e is string => !!e))];
     const onChange = (ev: Event) => {
       const p = last.current;
-      if (!p) return;
+      // the ME Pass app has no account-switch event; switching account reloads the mini app
+      if (!p || p.via === 'bridge') return;
       const evName = walletMeta(p.id)?.keystoreEvent;
       if (evName && ev.type !== evName) return;
       void open(p, 'account');

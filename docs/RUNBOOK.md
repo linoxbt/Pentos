@@ -45,6 +45,19 @@ curl -X POST https://attestor-production-5ed7e712.up.railway.app/v1/attest \
 
 An address without an ME ID gets `404 no_me_id`; a holder gets an attestation the contract accepts.
 
+**Automated check of the live deployment** (only the wallet is simulated; the site, chain, attestor,
+relayer and gateway are the real ones). The wallet needs a testnet ME ID and a little test MEC:
+
+```bash
+TEST_HUMAN_MNEMONIC="..." PENTOS_ENV_FILE=.env.testnet pnpm --filter @pentos/demo e2e:testnet
+# WALLET=mepass   simulate the ME Pass app (mini app JSBridge) instead of a Keplr extension
+# SITE_URL=...    test another build of the site; E2E_DEPOSIT=0.05 deposits less than the default 0.2 MEC
+```
+
+It binds (if needed), registers 3 agents, sets a daily limit and deposits, has the agents buy tickets on the
+live gateway (at most 2 per human per day), pays 0.01 MEC through the relayer, then presses the kill switch
+and times how long until every agent is refused. Screenshots go to `apps/demo/.smoke-testnet`.
+
 ## 0. ME Hub testnet facts (checked live on 2026-12-10)
 
 | | |

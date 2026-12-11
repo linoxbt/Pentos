@@ -6,13 +6,16 @@
  *   -> the agents call the live TicketDrop gateway (Railway) with the SDK: per-human quota
  *   -> one agent pays through the hosted relayer -> kill switch: time until every agent is refused.
  *
- * Only the browser extension is simulated: window.keplr signs with TEST_HUMAN_MNEMONIC, in
- * this process. Everything else is the real site, chain, attestor, relayer and gateway.
+ * Only the wallet is simulated, signing with TEST_HUMAN_MNEMONIC in this process. Everything
+ * else is the real site, chain, attestor, relayer and gateway. WALLET picks the wallet:
+ *   keplr  (default) a Keplr-style window.keplr extension
+ *   mepass the ME Pass app around the page: the ME Open Platform JSBridge (flutter channel,
+ *          window.MeConnect replies). sendAuthSign is signed and broadcast here, like the app would.
  * The wallet must hold a testnet ME ID (ME faucet, "Testnet ME ID" tab) and ~0.5 test MEC.
  *
  *   TEST_HUMAN_MNEMONIC="..." PENTOS_ENV_FILE=.env.testnet pnpm --filter @pentos/demo e2e:testnet
  *
- * Env: TEST_HUMAN_MNEMONIC (required), PENTOS_* from PENTOS_ENV_FILE, SITE_URL (default: the
+ * Env: TEST_HUMAN_MNEMONIC (required), WALLET, PENTOS_* from PENTOS_ENV_FILE, SITE_URL (default: the
  * Vercel site), GATEWAY_URL (default: TicketDrop's registered URL), PENTOS_RELAYER_URL.
  */
 import { createRequire } from 'node:module';
@@ -21,8 +24,9 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config as loadEnv } from 'dotenv';
 import { DirectSecp256k1HdWallet } from '@cosmjs/proto-signing';
-import { CosmWasmClient } from '@cosmjs/cosmwasm-stargate';
-import { cometClient, type AgentView } from '@pentos/shared';
+import { CosmWasmClient, SigningCosmWasmClient } from '@cosmjs/cosmwasm-stargate';
+import { GasPrice } from '@cosmjs/stargate';
+import { cometClient, withMinFee, type AgentView } from '@pentos/shared';
 import { PentosAgent, PentosError } from '@pentos/agent';
 import { envFileName } from './run-env';
 
@@ -38,6 +42,8 @@ const SHOTS = env.SMOKE_SHOTS ?? resolve(root, 'apps/demo/.smoke-testnet');
 mkdirSync(SHOTS, { recursive: true });
 const log = (...a: unknown[]) => console.log('[testnet-e2e]', ...a);
 const T = { timeout: 90_000 };
+const DEPOSIT = env.E2E_DEPOSIT ?? '0.2';
+const WALLET = (env.WALLET ?? 'keplr') as 'keplr' | 'mepass';
 const results: Record<string, unknown> = {};
 
 async function main() {
@@ -60,8 +66,44 @@ async function main() {
     const r = await wallet.signDirect(address, { bodyBytes: unb64(body), authInfoBytes: unb64(auth), chainId, accountNumber: BigInt(accountNumber) });
     return { body: b64(r.signed.bodyBytes), auth: b64(r.signed.authInfoBytes), chainId: r.signed.chainId, accountNumber: r.signed.accountNumber.toString(), signature: r.signature };
   });
+  // the simulated ME Pass app: answers getUserInfo, signs and broadcasts sendAuthSign
+  const bridgeCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  let signer: SigningCosmWasmClient | null = null;
+  await ctx.exposeFunction('__pentosE2eBridge', async (payload: string) => {
+    const { method, params } = JSON.parse(payload) as { method: string; params: Record<string, unknown> };
+    bridgeCalls.push({ method, params });
+    const base = { methodId: params.methodId };
+    if (params.method !== method || typeof params.methodId !== 'string') return { method, params: { ...base, result: false, message: 'bad bridge payload' } };
+    if (method === 'getUserInfo') return { method, params: { ...base, result: true, token: 'not-a-real-token', way: 'IOS', langH5: 'en_US', address, authStatus: 'ADVANCED_AUTH' } };
+    if (method === 'sendAuthSign') {
+      if (params.type !== 'MsgExecuteContract' || params.contract !== env.PENTOS_CONTRACT) return { method, params: { ...base, result: false, authSignResult: 'FAIL', message: 'unexpected sign request' } };
+      signatures++;
+      signer ??= withMinFee(await SigningCosmWasmClient.createWithSigner(await cometClient(env.PENTOS_RPC!), wallet, { gasPrice: GasPrice.fromString(env.PENTOS_GAS_PRICE ?? '0.025umec') }), {
+        gasPrice: env.PENTOS_GAS_PRICE ?? '0.025umec',
+        minFee: BigInt(env.PENTOS_MIN_FEE ?? '10000'),
+      });
+      try {
+        const funds = params.funds as Array<{ denom: string; amount: string }> | undefined;
+        const r = await signer.execute(address, params.contract as string, params.msg as Record<string, unknown>, 1.5, 'pentos e2e (ME Pass sim)', funds);
+        return { method, params: { ...base, result: true, authSignResult: 'SUCCESS', txnData: r.transactionHash } };
+      } catch (e) {
+        return { method, params: { ...base, result: false, authSignResult: 'FAIL', message: (e as Error).message } };
+      }
+    }
+    return { method, params: { ...base, result: false, message: `${method} not simulated` } };
+  });
+  if (WALLET === 'mepass') {
+    await ctx.addInitScript(`(() => {
+      window.flutter_inappwebview = {
+        callHandler: async (name, payload) => {
+          if (name !== 'jsToApp') throw new Error('unknown handler ' + name);
+          window.__pentosE2eBridge(payload).then((reply) => setTimeout(() => window.MeConnect && window.MeConnect(reply), 50));
+        },
+      };
+    })();`);
+  }
   // plain JS in a string: tsx's compiled functions reference helpers the page does not have
-  await ctx.addInitScript(`(() => {
+  if (WALLET === 'keplr') await ctx.addInitScript(`(() => {
     const addr = ${JSON.stringify(address)};
     const enc = (u) => btoa(String.fromCharCode(...u));
     const dec = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -88,7 +130,8 @@ async function main() {
 
   // 1. connect and bind
   await page.goto(`${SITE}/console`);
-  await page.getByRole('button', { name: 'Connect Keplr' }).first().click();
+  // inside the ME Pass app the console connects by itself
+  if (WALLET === 'keplr') await page.getByRole('button', { name: 'Connect Keplr' }).first().click();
   await page.getByTestId('checked-address').filter({ hasText: address }).waitFor(T);
   const status = page.getByTestId('me-id-status');
   await status.filter({ hasText: /ME ID found|Verified human|No ME ID/ }).waitFor(T);
@@ -137,11 +180,11 @@ async function main() {
   await page.locator('form button[type=submit]').click();
   await page.getByTestId('human-cap').filter({ hasText: '0.1 MEC' }).waitFor(T);
   await page.getByRole('tab', { name: 'Deposit' }).click();
-  await page.locator('input[name=amount]').fill('0.2');
+  await page.locator('input[name=amount]').fill(DEPOSIT);
   await page.locator('form button[type=submit]').click();
   await page.getByTestId('tx-ok').last().waitFor(T);
   await shot('4-allowance');
-  log('daily limit 0.1 MEC, deposited 0.2 MEC');
+  log(`daily limit 0.1 MEC, deposited ${DEPOSIT} MEC`);
 
   // 4. the agents use TicketDrop: per-human quota is 2 a day, however many agents
   const opts = { rpc: env.PENTOS_RPC, contract: env.PENTOS_CONTRACT, chainId: env.PENTOS_CHAIN_ID, relayerUrl: RELAYER };
@@ -217,6 +260,14 @@ async function main() {
   const mine = onChain.filter((a) => file.agents.some((f) => f.agent_pubkey === a.agent_pubkey));
   if (mine.length !== 3 || mine.some((a) => a.valid)) throw new Error(`agents still valid on-chain: ${JSON.stringify(mine)}`);
   results.wallet_signatures = signatures;
+  results.wallet = WALLET;
+  if (WALLET === 'mepass') {
+    const signs = bridgeCalls.filter((c) => c.method === 'sendAuthSign');
+    results.bridge = { getUserInfo: bridgeCalls.filter((c) => c.method === 'getUserInfo').length, sendAuthSign: signs.map((c) => Object.keys(c.params.msg as object)[0]) };
+    if (!bridgeCalls.some((c) => c.method === 'getUserInfo')) throw new Error('the console never asked ME Pass who is logged in');
+    const deposit = signs.find((c) => 'deposit' in (c.params.msg as object));
+    if (deposit && !/^\d+$/.test(String((deposit.params.funds as Array<{ amount: string }> | undefined)?.[0]?.amount))) throw new Error('deposit funds were not in smallest units');
+  }
   if (errors.length) throw new Error(`page errors: ${errors.join('; ')}`);
   await browser.close();
 }

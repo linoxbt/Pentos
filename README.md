@@ -363,7 +363,7 @@ One Next.js app ([`apps/demo`](apps/demo)) serves everything at one URL:
 | `/tickets`, `/events`, `/attendees`, `/.well-known/pentos.json`, `/pentos/v1/*` | TicketDrop's API behind the Pentos gateway |
 | `/admin/*`, `/api/live` | Demo control (Bearer `DEMO_ADMIN_TOKEN`) and the `/live` snapshot |
 
-The console is mobile-first (360 px) for the ME Pass in-app browser, and also works with Keplr on desktop (Leap shut down on 28 May 2026 and is no longer offered). The **Connect** button in the header (on every page) opens a wallet picker that shows which wallets this browser has and how to get the others; the choice is remembered (only the wallet name, in `localStorage`) and reconnected silently on the next visit, account switches in the wallet are followed, and the account menu shows the address, MEC balance and ME ID status:
+The console is mobile-first (360 px) for the ME Pass in-app browser, and also works with Keplr on desktop (Leap shut down on 28 May 2026 and is no longer offered). Inside the ME Pass app it runs as a mini app: it connects by itself through the ME Open Platform JSBridge and ME Pass signs each transaction; this goes live once Pentos is listed on the ME Open Platform (see [`docs/MEPASS.md`](docs/MEPASS.md)). The **Connect** button in the header (on every page) opens a wallet picker that shows which wallets this browser has and how to get the others; the choice is remembered (only the wallet name, in `localStorage`) and reconnected silently on the next visit, account switches in the wallet are followed, and the account menu shows the address, MEC balance and ME ID status:
 
 | Screen | What it does |
 |---|---|
@@ -460,7 +460,8 @@ Kill-switch times run from the broadcast, so they include waiting for the block 
 | Relayer | Hosted on Railway and funded |
 | Gateway, SDK, MCP server | Complete, with adapters and tests against a real Redis |
 | Web app and console | Live on Vercel; TicketDrop registered and verified on-chain |
-| Demo runs | Recorded on the local devnet. **A testnet run needs two humans with real ME IDs** (ME Pass KYC) to bind and register agents |
+| Demo runs | The 50-agent runs are recorded on the local devnet. On the testnet, `e2e:testnet` drives the live site with a real testnet ME ID: bind, register, cap, deposit, per-human ticket quota, relayer payment, kill switch (every agent refused about 1 s after the kill tx) |
+| ME Pass mini app | Bridge built and tested with a simulated ME Pass container on the testnet; needs an ME Open Platform listing with signing enabled ([`docs/MEPASS.md`](docs/MEPASS.md)) |
 | Distribution | `@pentos/*` packages are not yet published to npm |
 
 ## Documentation
@@ -468,6 +469,7 @@ Kill-switch times run from the broadcast, so they include waiting for the block 
 | Document | Contents |
 |---|---|
 | [`docs/Pentos_Build_Spec.pdf`](docs/Pentos_Build_Spec.pdf) | The full build specification |
+| [`docs/MEPASS.md`](docs/MEPASS.md) | Running Pentos as an ME Pass mini app, and how to list it |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Design decisions and differences from the spec |
 | [`docs/RUNBOOK.md`](docs/RUNBOOK.md) | Deploying and operating on ME Hub; the live deployment; admin tools |
 | [`docs/DEVNET.md`](docs/DEVNET.md) | Running a local devnet |

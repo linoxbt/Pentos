@@ -17,6 +17,7 @@ import {
   cometClient,
 } from '@pentos/shared';
 import { config } from './config';
+import { BridgeError, explainBridgeError } from './mepass-bridge';
 
 let reader: Promise<CosmWasmClient> | null = null;
 export function queryClient(): Promise<CosmWasmClient> {
@@ -157,6 +158,7 @@ export class TxError extends Error {
 
 /** Human-readable reason for a failed tx: the contract error name when there is one. */
 export function explainTxError(e: unknown): TxError {
+  if (e instanceof BridgeError) return new TxError(explainBridgeError(e));
   const msg = (e as Error)?.message ?? String(e);
   if (/Request rejected|rejected by user|User denied/i.test(msg)) return new TxError('You declined in the wallet');
   const name = parseContractError(msg);
@@ -172,9 +174,25 @@ export async function signingClient(signer: OfflineSigner): Promise<SigningCosmW
   return withMinFee(client, { gasPrice: config.gasPrice, minFee: config.minFee });
 }
 
+/**
+ * What the console signs with: a CosmJS signing client (Keplr, the devnet mnemonic) or the
+ * ME Pass mini app bridge. SigningCosmWasmClient fits this shape as is.
+ */
+export interface ContractSigner {
+  execute(
+    sender: string,
+    contract: string,
+    msg: ExecuteMsg,
+    fee: number,
+    memo: string,
+    funds?: Array<{ denom: string; amount: string }>,
+  ): Promise<{ transactionHash: string; height: number }>;
+  disconnect(): void;
+}
+
 /** Execute on the Pentos contract. Gas = simulated x 1.5 (ME SDK fee policy). */
 export async function execute(
-  client: SigningCosmWasmClient,
+  client: ContractSigner,
   sender: string,
   msg: ExecuteMsg,
   fundsUmec?: string,
