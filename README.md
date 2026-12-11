@@ -155,9 +155,10 @@ Everything runs against the ME Hub testnet. Full details, including every transa
 
 | Piece | Where |
 |---|---|
-| Web app and TicketDrop gateway | https://pentos-linoxbt1.vercel.app (Vercel) |
+| Web app (landing, docs, console, `/live`) | https://pentos-linoxbt1.vercel.app (Vercel) |
+| TicketDrop gateway (agents call this) | https://ticketdrop-production.up.railway.app (Railway, long-running, so its websocket to the chain stays open) |
 | Contract | `me1z6lp7ddyvdcufvm4rw2xe2ppsgctvymjrk0n6anprxchu0ult2kstwnk5j` |
-| Demo service | `ticketdrop`, registered and verified on-chain at the Vercel URL |
+| Demo service | `ticketdrop`, registered and verified on-chain at the Railway URL |
 | Attestor | https://attestor-production-5ed7e712.up.railway.app (Railway) |
 | Relayer | https://relayer-production-77076a56.up.railway.app (Railway; `/v1/status` shows its balance) |
 | Store | Redis on Railway |
@@ -341,7 +342,7 @@ claude mcp add pentos \
   -e PENTOS_AGENT_KEY=<hex> -e PENTOS_RPC=https://beta-hub-26657.explorer-testnet.me \
   -e PENTOS_CONTRACT=me1z6lp7ddyvdcufvm4rw2xe2ppsgctvymjrk0n6anprxchu0ult2kstwnk5j \
   -e PENTOS_CHAIN_ID=mechain_400-1 -e PENTOS_RELAYER_URL=https://relayer-production-77076a56.up.railway.app \
-  -e PENTOS_ALLOWED_HOSTS=pentos-linoxbt1.vercel.app \
+  -e PENTOS_ALLOWED_HOSTS=ticketdrop-production.up.railway.app \
   -- node /abs/path/to/Pentos/packages/mcp/dist/stdio.js
 
 # Streamable HTTP at /mcp; off loopback it requires PENTOS_MCP_TOKEN

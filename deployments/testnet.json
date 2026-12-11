@@ -17,10 +17,18 @@
       "instantiate": "5B634B045F68570C05080940C298BDEA5BE8BC9634C08DE5F143026E685CF4A6"
     }
   },
-  "updated_at": "2026-12-10T09:43:45.587Z",
+  "updated_at": "2026-12-11T15:30:00.000Z",
   "ticketdrop": {
-    "url": "https://pentos-linoxbt1.vercel.app",
-    "url_update_tx": "0F97F3EE2E6D1F24DB850CE91E5C03012DC9E281EBBA5FC78E916844A3A83086",
-    "reverify_tx": "1BEB7483FF467CF32E19D01FFC66EE743944AE276DCD3E680A397011A47C274A"
+    "url": "https://ticketdrop-production.up.railway.app",
+    "host": "Railway (long-running server, so the gateway's websocket to the chain stays open)",
+    "url_update_tx": "74E8FCECFDC53A5CA482457F035A9F0DB8D600B5B41823750F99F49161CD7B1C",
+    "reverify_tx": "9CAFE7A13F15132EF64326E54153E634C8967BCD1598D77A906A7DC06BE974DE",
+    "previous": [
+      {
+        "url": "https://pentos-linoxbt1.vercel.app",
+        "url_update_tx": "0F97F3EE2E6D1F24DB850CE91E5C03012DC9E281EBBA5FC78E916844A3A83086",
+        "reverify_tx": "1BEB7483FF467CF32E19D01FFC66EE743944AE276DCD3E680A397011A47C274A"
+      }
+    ]
   }
 }

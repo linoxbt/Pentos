@@ -19,7 +19,8 @@ const RPC = 'https://beta-hub-26657.explorer-testnet.me';
 const REST = 'https://beta-hub-1317.explorer-testnet.me';
 const ATTESTOR = 'https://attestor-production-5ed7e712.up.railway.app';
 const RELAYER = 'https://relayer-production-77076a56.up.railway.app';
-const SITE = 'https://pentos-linoxbt1.vercel.app';
+/** TicketDrop's registered origin: a long-running server, so its websocket stays open */
+const TICKETDROP = 'https://ticketdrop-production.up.railway.app';
 
 const TOC: readonly TocGroup[] = [
   {
@@ -257,13 +258,13 @@ const agent = PentosAgent.fromKey(process.env.PENTOS_AGENT_KEY!, {
 });
 
 // a signed request; the SDK checks on-chain that the service lives at this origin first
-const res = await agent.fetch('${SITE}/tickets', {
+const res = await agent.fetch('${TICKETDROP}/tickets', {
   method: 'POST',
   body: JSON.stringify({ qty: 1 }),
 });
 
 // how much of the human's shared quota is left (consumes nothing)
-const { remaining, resetsAt } = await agent.quota('${SITE}');
+const { remaining, resetsAt } = await agent.quota('${TICKETDROP}');
 
 // a gasless payment from the human's vault, within the agent's and the human's caps
 await agent.pay({ to: 'me1...', amount: '1000000' });
@@ -290,7 +291,7 @@ claude mcp add pentos \\
   -e PENTOS_CONTRACT=${CONTRACT} \\
   -e PENTOS_CHAIN_ID=mechain_400-1 \\
   -e PENTOS_RELAYER_URL=${RELAYER} \\
-  -e PENTOS_ALLOWED_HOSTS=pentos-linoxbt1.vercel.app \\
+  -e PENTOS_ALLOWED_HOSTS=ticketdrop-production.up.railway.app \\
   -- node /abs/path/to/Pentos/packages/mcp/dist/stdio.js
 `;
 
@@ -605,9 +606,10 @@ Human ──RevokeAll──▶ Contract ──wasm-revoke_all event──▶ Gat
               <li>The contract refuses payments from invalidated agents too, so the cap cannot be spent after a kill.</li>
             </ul>
             <Callout tone="warn" title="Serverless hosts">
-              A serverless function is frozen between requests, so it cannot keep a websocket open. On a host like Vercel (this site) the gateway
-              learns about revocations by polling the chain every 2 s while it serves, and checks the chain again after any idle pause, so revoked agents
-              are refused within a few seconds rather than about one. Run the gateway on a long-lived server for the fastest kill switch.
+              A serverless function is frozen between requests, so it cannot keep a websocket open. There the gateway learns about revocations by
+              polling the chain every 2 s while it serves, and checks the chain again after any idle pause, so revoked agents are refused within a few
+              seconds rather than about one. That is why the hosted TicketDrop gateway runs as a long-lived server on Railway
+              (<A href={TICKETDROP}>{TICKETDROP.replace('https://', '')}</A>) rather than on Vercel with the rest of this site.
             </Callout>
             <p>
               On the devnet, from the broadcast to all 50 agents refused took {RUN_STATS.killAllRange} s across {RUN_STATS.runs} recorded runs, including
@@ -897,7 +899,7 @@ Human ──RevokeAll──▶ Contract ──wasm-revoke_all event──▶ Gat
                 ['RPC', <C key="r">{RPC}</C>],
                 ['REST', <C key="re">{REST}</C>],
                 ['Contract', <C key="ct">{CONTRACT}</C>],
-                ['Demo service', <><C>ticketdrop</C>, registered and verified at <A href={SITE}>{SITE.replace('https://', '')}</A></>],
+                ['Demo service', <><C>ticketdrop</C>, registered and verified at <A href={TICKETDROP}>{TICKETDROP.replace('https://', '')}</A> (Railway)</>],
                 ['Attestor', <C key="a">{ATTESTOR}</C>],
                 ['Relayer', <C key="rl">{RELAYER}</C>],
                 ['Denom', <><C>umec</C>, 8 decimals</>],

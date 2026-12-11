@@ -1,4 +1,5 @@
 import { withTimeout, type RegistryCache } from './registry';
+import { NativeCometClient } from './comet-ws';
 
 export interface ChainEvent {
   type: string;
@@ -95,6 +96,8 @@ export interface CometEventSourceOptions {
    * start, loading the client library, which together can exceed 2 s.
    */
   connectTimeoutMs?: number;
+  /** use the CosmJS (`ws` package) socket even where a platform WebSocket exists */
+  forceCosmjs?: boolean;
   /** told about failed connects (first failure, then every 30th) */
   log?: { warn(o: object, m?: string): void };
 }
@@ -123,7 +126,7 @@ export class CometEventSource implements EventSource {
     private readonly contract: string,
     opts: CometEventSourceOptions = {},
   ) {
-    this.o = { reconnectMs: 2000, pingMs: 2000, pingTimeoutMs: 2000, connectTimeoutMs: 8000, ...opts };
+    this.o = { reconnectMs: 2000, pingMs: 2000, pingTimeoutMs: 2000, connectTimeoutMs: 8000, forceCosmjs: false, ...opts };
   }
 
   get query() {
@@ -136,7 +139,7 @@ export class CometEventSource implements EventSource {
     void this.connect();
   }
 
-  /** CosmJS WebsocketClient appends "/websocket" itself, so accept either form of PENTOS_WS. */
+  /** Both clients append "/websocket" themselves, so accept either form of PENTOS_WS. */
   get baseUrl() {
     return this.wsUrl.replace(/\/websocket\/?$/, '').replace(/\/$/, '');
   }
@@ -169,6 +172,11 @@ export class CometEventSource implements EventSource {
 
   /** Overridable for tests: build the websocket client and subscription. */
   protected async open(onError: (reason: string) => void, onEvents: (evs: readonly ChainEvent[]) => void): Promise<CometLike> {
+    // Prefer the platform WebSocket (Node 22+): CosmJS's `ws`-based socket timed out against the
+    // ME Hub endpoint from hosted servers while a plain WebSocket connected in about a second.
+    if (typeof (globalThis as { WebSocket?: unknown }).WebSocket === 'function' && !this.o.forceCosmjs) {
+      return new NativeCometClient(this.baseUrl, this.query, onEvents, onError);
+    }
     const { Tendermint37Client, WebsocketClient } = await import('@cosmjs/tendermint-rpc');
     const ws = new WebsocketClient(this.baseUrl, (err: unknown) => onError(`ws error: ${(err as Error)?.message ?? err}`));
     const client = Tendermint37Client.create(ws);
