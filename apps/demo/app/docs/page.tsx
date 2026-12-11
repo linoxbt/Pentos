@@ -604,6 +604,11 @@ Human ──RevokeAll──▶ Contract ──wasm-revoke_all event──▶ Gat
               <li>If the websocket drops, they fall back to polling; revoked agents are never served from cache.</li>
               <li>The contract refuses payments from invalidated agents too, so the cap cannot be spent after a kill.</li>
             </ul>
+            <Callout tone="warn" title="Serverless hosts">
+              A serverless function is frozen between requests, so it cannot keep a websocket open. On a host like Vercel (this site) the gateway
+              learns about revocations by polling the chain every 2 s while it serves, and checks the chain again after any idle pause, so revoked agents
+              are refused within a few seconds rather than about one. Run the gateway on a long-lived server for the fastest kill switch.
+            </Callout>
             <p>
               On the devnet, from the broadcast to all 50 agents refused took {RUN_STATS.killAllRange} s across {RUN_STATS.runs} recorded runs, including
               the wait for the block.
