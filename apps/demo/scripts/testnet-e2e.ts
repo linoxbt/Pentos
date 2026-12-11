@@ -23,7 +23,7 @@ import { config as loadEnv } from 'dotenv';
 import { DirectSecp256k1HdWallet } from '@cosmjs/proto-signing';
 import { CosmWasmClient } from '@cosmjs/cosmwasm-stargate';
 import { cometClient, type AgentView } from '@pentos/shared';
-import { PentosAgent } from '@pentos/agent';
+import { PentosAgent, PentosError } from '@pentos/agent';
 import { envFileName } from './run-env';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -108,7 +108,9 @@ async function main() {
   // 2. three agents, keys saved before the register tx
   await nav('Agents');
   const fresh = page.getByRole('button', { name: 'New agents' });
-  if (await fresh.isVisible().catch(() => false)) await fresh.click();
+  // the list loads from the chain first: wait for either the open form or the button that opens it
+  await page.locator('input[name=label]').or(fresh).first().waitFor(T);
+  if (await fresh.isVisible()) await fresh.click();
   await page.locator('input[name=label]').fill('e2e');
   await page.locator('input[name=count]').fill('3');
   const pay = page.getByRole('button', { name: 'pay', exact: true }).first();
@@ -146,13 +148,22 @@ async function main() {
   const agents = file.agents.map((a) => PentosAgent.fromKey(a.private_key, opts));
   const buys: string[] = [];
   for (const a of agents) {
-    const r = await a.fetch(`${GATEWAY}/tickets`, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } });
-    const body = (await r.json().catch(() => ({}))) as { error?: string };
-    buys.push(r.ok ? `${r.status}` : `${r.status} ${body.error ?? ''}`.trim());
+    // the SDK throws PentosError for Pentos refusals (quota, scope, revoked) and returns other responses
+    try {
+      const r = await a.fetch(`${GATEWAY}/tickets`, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } });
+      const body = (await r.json().catch(() => ({}))) as { error?: string };
+      buys.push(r.ok ? `${r.status}` : `${r.status} ${body.error ?? ''}`.trim());
+    } catch (e) {
+      if (!(e instanceof PentosError)) throw e;
+      buys.push(`${e.status} ${e.code}`);
+    }
   }
   results.ticket_buys = buys;
   log('ticket buys', buys);
-  if (buys.filter((b) => b.startsWith('2')).length !== 2) throw new Error(`expected 2 tickets for this human, got ${buys.join(', ')}`);
+  // one human gets at most 2 a day however many agents ask (fewer if this human already bought today)
+  const sold = buys.filter((b) => b.startsWith('2')).length;
+  if (sold > 2 || buys.some((b) => !b.startsWith('2') && b !== '429 human_quota_exhausted')) throw new Error(`per-human quota not enforced as expected: ${buys.join(', ')}`);
+  if (!buys.includes('429 human_quota_exhausted')) throw new Error('the third agent was not refused');
 
   // 5. one agent pays 0.01 MEC through the hosted relayer
   const amount = (10n ** BigInt(Number(env.PENTOS_MEC_DECIMALS ?? 8) - 2)).toString();
@@ -180,10 +191,15 @@ async function main() {
   const refusedAt = await Promise.all(
     agents.map(async (a) => {
       for (;;) {
-        const r = await a.fetch(`${GATEWAY}/tickets`, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } }).catch((e: Error) => ({ status: 0, e }));
-        const body = 'json' in r ? ((await r.json().catch(() => ({}))) as { error?: string }) : {};
-        if ('status' in r && (r.status === 401 || r.status === 403) && body.error !== 'unknown_agent') return { ms: Date.now() - tKill, why: `${r.status} ${body.error}` };
-        if (Date.now() - tKill > 60_000) return { ms: -1, why: `still ${r.status} ${body.error ?? ''}` };
+        let why = '';
+        try {
+          const r = await a.fetch(`${GATEWAY}/tickets`, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } });
+          why = `${r.status}`;
+        } catch (e) {
+          if (e instanceof PentosError && (e.status === 401 || e.status === 403)) return { ms: Date.now() - tKill, why: `${e.status} ${e.code}` };
+          why = e instanceof PentosError ? `${e.status} ${e.code}` : (e as Error).message;
+        }
+        if (Date.now() - tKill > 60_000) return { ms: -1, why: `still ${why}` };
         await new Promise((ok) => setTimeout(ok, 150));
       }
     }),
