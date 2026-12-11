@@ -89,6 +89,12 @@ export interface CometEventSourceOptions {
    */
   pingMs?: number;
   pingTimeoutMs?: number;
+  /**
+   * Time allowed for the first status call after connecting, default 8 s. Longer
+   * than the ping timeout: it covers the TLS handshake and, on a serverless cold
+   * start, loading the client library, which together can exceed 2 s.
+   */
+  connectTimeoutMs?: number;
   /** told about failed connects (first failure, then every 30th) */
   log?: { warn(o: object, m?: string): void };
 }
@@ -117,7 +123,7 @@ export class CometEventSource implements EventSource {
     private readonly contract: string,
     opts: CometEventSourceOptions = {},
   ) {
-    this.o = { reconnectMs: 2000, pingMs: 2000, pingTimeoutMs: 2000, ...opts };
+    this.o = { reconnectMs: 2000, pingMs: 2000, pingTimeoutMs: 2000, connectTimeoutMs: 8000, ...opts };
   }
 
   get query() {
@@ -193,7 +199,7 @@ export class CometEventSource implements EventSource {
       );
       if (lost()) throw new Error('stopped');
       this.client = client;
-      await this.withTimeout(client.status());
+      await withTimeout(client.status(), this.o.connectTimeoutMs, 'connect');
       if (lost() || this.client !== client) throw new Error('stopped');
       this.up = true;
       this.failures = 0;
@@ -326,6 +332,23 @@ export class RegistryWatcher {
 
   healthy(): boolean {
     return this.wsUp || this.o.now() - this.lastHealthy < this.o.failClosedMs;
+  }
+
+  /**
+   * healthy(), and if not, one poll right now (bounded by budgetMs) to find out
+   * whether the chain is reachable again. A serverless instance is frozen between
+   * requests, so neither the websocket nor the 2 s poller runs while it is idle;
+   * without this, the first requests after a pause would be refused although the
+   * chain is fine. Still fails closed: if the poll fails, the answer is false.
+   */
+  async ensureHealthy(budgetMs: number): Promise<boolean> {
+    if (this.healthy()) return true;
+    try {
+      await withTimeout(this.poll(), Math.max(1, budgetMs), 'registry recovery');
+    } catch {
+      /* timed out: still unhealthy */
+    }
+    return this.healthy();
   }
 
   status() {

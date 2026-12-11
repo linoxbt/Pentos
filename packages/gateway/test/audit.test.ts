@@ -737,6 +737,25 @@ describe('websocket source', () => {
     expect(ups).toHaveLength(0);
   });
 
+  it('a first status that takes longer than the ping timeout still connects (cold start)', async () => {
+    class SlowSource extends CometEventSource {
+      protected override async open() {
+        return {
+          disconnect: () => {},
+          status: () => new Promise((r) => setTimeout(() => r({}), 60)),
+        };
+      }
+    }
+    // ping timeout 20 ms would have failed the old connect; the connect timeout allows 200 ms
+    const src = new SlowSource('ws://x', CONTRACT, { reconnectMs: 10_000, pingMs: 10_000, pingTimeoutMs: 20, connectTimeoutMs: 200 });
+    const ups: number[] = [];
+    src.start({ onEvents() {}, onUp: () => ups.push(1), onDown() {} });
+    await new Promise((r) => setTimeout(r, 120));
+    src.stop();
+    expect(ups).toHaveLength(1);
+    expect((new CometEventSource('ws://x', CONTRACT) as unknown as { o: { connectTimeoutMs: number } }).o.connectTimeoutMs).toBeGreaterThanOrEqual(8000);
+  });
+
   it('defaults detect a silent drop within 4 s (2 s ping + 2 s timeout)', () => {
     const src = new CometEventSource('ws://x', CONTRACT) as unknown as { o: { pingMs: number; pingTimeoutMs: number } };
     expect(src.o.pingMs + src.o.pingTimeoutMs).toBeLessThanOrEqual(4000);

@@ -190,6 +190,39 @@ describe('polling fallback and fail closed', () => {
     s.source.h!.onUp();
     expect(s.guard.watcher!.healthy()).toBe(true);
   });
+
+  it('after an idle pause with no polls (a frozen serverless instance), the next request re-checks the chain instead of refusing', async () => {
+    const s = setup();
+    await s.guard.ready();
+    s.source.h!.onUp();
+    const a = s.mk();
+    const b = s.mk();
+    expect(await code(a.fetch(`${BASE}/events`))).toBe('ok');
+    expect(await code(b.fetch(`${BASE}/events`))).toBe('ok');
+    s.source.h!.onDown('frozen'); // the socket died while the instance was frozen
+    await s.guard.watcher!.poll(); // let the poll a drop starts finish before the clock jumps
+    s.advance(5 * 60_000); // nothing polled for 5 minutes
+    expect(s.guard.watcher!.healthy()).toBe(false);
+    // b was revoked while the instance slept; the recovery poll must see it
+    s.chain.agents.set(b.pubkeyHex, view(b.pubkeyHex, { valid: false, reason: 'revoked' }));
+    expect(await code(a.fetch(`${BASE}/events`))).toBe('ok');
+    expect(s.guard.watcher!.healthy()).toBe(true);
+    expect(await code(b.fetch(`${BASE}/events`))).toBe('revoked');
+  });
+
+  it('after an idle pause, still fails closed when the chain is really unreachable', async () => {
+    const s = setup();
+    await s.guard.ready();
+    s.source.h!.onUp();
+    const a = s.mk();
+    expect(await code(a.fetch(`${BASE}/events`))).toBe('ok');
+    s.source.h!.onDown('frozen');
+    await s.guard.watcher!.poll();
+    s.chain.down = true;
+    s.advance(5 * 60_000);
+    expect(s.guard.watcher!.healthy()).toBe(false);
+    expect(await code(a.fetch(`${BASE}/events`))).toBe('registry_unavailable');
+  });
 });
 
 describe('Merkle receipts (spec 11.6)', () => {

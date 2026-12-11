@@ -928,9 +928,9 @@ export class PentosGuard {
     }
   }
 
-  private async lookup(agent: string): Promise<CachedAgentView | null> {
+  private async lookup(agent: string, budgetMs = this.registryBudget): Promise<CachedAgentView | null> {
     try {
-      return await withTimeout(this.registry.agent(agent), this.registryBudget, 'registry lookup');
+      return await withTimeout(this.registry.agent(agent), Math.max(1, budgetMs), 'registry lookup');
     } catch (e) {
       throw e instanceof RegistryUnavailableError ? e : new RegistryUnavailableError(e);
     }
@@ -971,8 +971,13 @@ export class PentosGuard {
     // replay cache. Replay protection is unchanged: nothing is charged or
     // served before the nonce claim below, and replaying an unknown agent's
     // request only gets unknown_agent again.
-    if (this.watcher && !this.watcher.healthy()) throw new RegistryUnavailableError('no websocket and polling failing');
-    const view = await this.lookup(agentHdr);
+    // One budget covers both: re-checking the chain after an idle pause (a frozen
+    // serverless instance has not polled) and the lookup itself.
+    const registryDeadline = this.now() + this.registryBudget;
+    if (this.watcher && !(await this.watcher.ensureHealthy(this.registryBudget))) {
+      throw new RegistryUnavailableError('no websocket and polling failing');
+    }
+    const view = await this.lookup(agentHdr, registryDeadline - this.now());
     if (!view) return this.fail('unknown_agent', { agent: agentShort });
 
     // 5. replay
