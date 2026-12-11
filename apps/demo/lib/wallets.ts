@@ -1,6 +1,6 @@
 /** Pure wallet helpers: metadata, error wording, the remembered-wallet key. No React, no window access unless passed in. */
 
-export type WalletId = 'mepass' | 'keplr' | 'leap';
+export type WalletId = 'mepass' | 'keplr';
 
 export interface WalletMeta {
   id: WalletId;
@@ -13,8 +13,8 @@ export interface WalletMeta {
   installHint: string;
   /** the same, for a phone, where extensions do not exist */
   mobileHint: string;
-  /** badge colours for the initial mark (not a logo) */
-  mark: { bg: string; fg: string; letter: string };
+  /** the wallet's own app icon, served from /public/wallets */
+  logo: string;
   /** window event fired when the user switches account in the extension */
   keystoreEvent?: string;
 }
@@ -26,7 +26,7 @@ export const WALLETS: readonly WalletMeta[] = [
     blurb: 'The ME Network wallet that holds your ME ID',
     installHint: 'Open this page in the browser inside the ME Pass app.',
     mobileHint: 'Open this page in the browser inside the ME Pass app.',
-    mark: { bg: '#6447f5', fg: '#ffffff', letter: 'M' },
+    logo: '/wallets/mepass.png',
     keystoreEvent: 'keplr_keystorechange',
   },
   {
@@ -36,18 +36,8 @@ export const WALLETS: readonly WalletMeta[] = [
     installUrl: 'https://www.keplr.app/get',
     installHint: 'Install the Keplr extension, then import your ME Pass recovery phrase.',
     mobileHint: 'Or open this page in the browser inside Keplr Mobile.',
-    mark: { bg: '#2c3d9e', fg: '#ffffff', letter: 'K' },
+    logo: '/wallets/keplr.png',
     keystoreEvent: 'keplr_keystorechange',
-  },
-  {
-    id: 'leap',
-    name: 'Leap',
-    blurb: 'Cosmos wallet extension',
-    installUrl: 'https://www.leapwallet.io/download',
-    installHint: 'Install the Leap extension, then import your ME Pass recovery phrase.',
-    mobileHint: 'Or open this page in the browser inside the Leap app.',
-    mark: { bg: '#29a874', fg: '#ffffff', letter: 'L' },
-    keystoreEvent: 'leap_keystorechange',
   },
 ];
 

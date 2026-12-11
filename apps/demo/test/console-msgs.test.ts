@@ -165,13 +165,13 @@ describe('usage proof check', () => {
 
 describe('wallet detection and config', () => {
   const fake = () => ({ enable: async () => {}, getOfflineSigner: () => ({}) as never });
-  it('prefers a dedicated ME Pass object, labels Keplr inside ME Pass, and finds Leap', () => {
+  it('prefers a dedicated ME Pass object, labels Keplr inside ME Pass, and ignores Leap', () => {
     expect(detectProviders({})).toEqual([]);
     const k = fake();
     expect(detectProviders({ keplr: k }).map((p) => p.name)).toEqual(['Keplr']);
     expect(detectProviders({ keplr: k, navigator: { userAgent: 'Mozilla/5.0 MEPass/1.2' } }).map((p) => p.name)).toEqual(['ME Pass']);
     const m = fake();
-    expect(detectProviders({ mepass: m, keplr: k, leap: fake() }).map((p) => `${p.id}:${p.name}`)).toEqual(['mepass:ME Pass', 'keplr:Keplr', 'leap:Leap']);
+    expect(detectProviders({ mepass: m, keplr: k, leap: fake() }).map((p) => `${p.id}:${p.name}`)).toEqual(['mepass:ME Pass', 'keplr:Keplr']);
     expect(detectProviders({ keplr: { enable: 1 } })).toEqual([]);
   });
 

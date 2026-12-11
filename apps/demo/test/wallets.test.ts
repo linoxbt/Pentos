@@ -28,6 +28,9 @@ describe('remembered wallet', () => {
     const s = new MemStore();
     s.setItem(REMEMBER_KEY, 'metamask');
     expect(rememberedWallet(s)).toBeNull();
+    // someone who picked Leap before it shut down is simply asked to connect again
+    s.setItem(REMEMBER_KEY, 'leap');
+    expect(rememberedWallet(s)).toBeNull();
   });
   it('survives storage that throws (private mode)', () => {
     const bad = {
@@ -41,7 +44,7 @@ describe('remembered wallet', () => {
         throw new Error('denied');
       },
     };
-    expect(() => rememberWallet('leap', bad)).not.toThrow();
+    expect(() => rememberWallet('keplr', bad)).not.toThrow();
     expect(rememberedWallet(bad)).toBeNull();
   });
 });
@@ -49,7 +52,7 @@ describe('remembered wallet', () => {
 describe('wallet error wording', () => {
   it('a declined request says so plainly', () => {
     expect(friendlyWalletError(new Error('Request rejected'), 'Keplr')).toBe('You declined the request in Keplr. Try again when you are ready.');
-    expect(friendlyWalletError(new Error('User denied the request'), 'Leap')).toMatch(/^You declined the request in Leap/);
+    expect(friendlyWalletError(new Error('User denied the request'), 'Keplr')).toMatch(/^You declined the request in Keplr/);
   });
   it('locked wallets and unknown chains get an actionable sentence', () => {
     expect(friendlyWalletError(new Error('Keyring is locked'), 'Keplr')).toBe('Keplr is locked. Unlock it and try again.');
@@ -60,8 +63,8 @@ describe('wallet error wording', () => {
     expect(friendlyWalletError(new Error(msg), 'Keplr')).toBe(msg);
   });
   it('anything else keeps the original message, named after the wallet', () => {
-    expect(friendlyWalletError(new Error('boom'), 'Leap')).toBe('Leap: boom');
-    expect(friendlyWalletError(undefined, 'Leap')).toBe('Leap: Unknown error');
+    expect(friendlyWalletError(new Error('boom'), 'Keplr')).toBe('Keplr: boom');
+    expect(friendlyWalletError(undefined, 'Keplr')).toBe('Keplr: Unknown error');
   });
 });
 
@@ -83,10 +86,11 @@ describe('display helpers', () => {
 
 describe('every wallet the picker lists can be detected', () => {
   const fake = () => ({ enable: async () => {}, getOfflineSigner: () => ({}) as never });
-  it('ME Pass, Keplr and Leap ids match what detectProviders returns', () => {
+  it('ME Pass and Keplr ids match what detectProviders returns; Leap (shut down) is ignored', () => {
     const ids = detectProviders({ mepass: fake(), keplr: fake(), leap: fake(), navigator: { userAgent: 'Chrome' } } as never).map((p) => p.id);
-    expect(ids).toEqual(['mepass', 'keplr', 'leap']);
-    expect(WALLETS.map((w) => w.id)).toEqual(['mepass', 'keplr', 'leap']);
+    expect(ids).toEqual(['mepass', 'keplr']);
+    expect(WALLETS.map((w) => w.id)).toEqual(['mepass', 'keplr']);
+    for (const w of WALLETS) expect(w.logo).toMatch(/^\/wallets\/[a-z]+\.png$/);
   });
   it('Keplr injected inside the ME Pass browser is offered as ME Pass', () => {
     const [p] = detectProviders({ keplr: fake(), navigator: { userAgent: 'Mozilla/5.0 MEPass/1.2' } } as never);

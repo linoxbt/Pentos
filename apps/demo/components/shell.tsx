@@ -33,6 +33,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const isActive = (href: string) => (href === '/console' ? path === '/console' || path === '/console/' : path.startsWith(href));
   const current = TABS.find((t) => isActive(t.href)) ?? TABS[0];
   const chainReady = Boolean(config.chain.rpc && config.chain.contract);
+  // the agents roster is a table on desktop and needs the room
+  const wide = path.startsWith('/console/agents');
   return (
     <div className="mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-6xl lg:px-6 lg:py-6">
       {/* desktop sidebar */}
@@ -72,7 +74,7 @@ export function Shell({ children }: { children: ReactNode }) {
             </span>
           </div>
         </div>
-        <main className="mx-auto w-full max-w-2xl flex-1 space-y-4 px-4 py-5 pb-28 lg:px-6 lg:pb-8">
+        <main className={`mx-auto w-full ${wide ? 'max-w-4xl' : 'max-w-2xl'} flex-1 space-y-4 px-4 py-5 pb-28 lg:px-6 lg:pb-8`}>
           {!chainReady && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800" data-testid="no-chain">
               This build is not configured for a chain (no RPC or contract address), so binding, agents, payments and the kill

@@ -1,10 +1,11 @@
 'use client';
+import Image from 'next/image';
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { config } from '@/lib/config';
 import { usePrincipal } from '@/lib/hooks';
 import { WalletProvider, useWallet } from '@/lib/wallet';
-import { WALLETS, isMobileUa, shortAddress, trimDecimals, walletMeta, type WalletMeta } from '@/lib/wallets';
+import { WALLETS, isMobileUa, shortAddress, trimDecimals, walletMeta } from '@/lib/wallets';
 import { Button, ErrorLine, Field, inputCls } from './ui';
 
 export const FAUCET_URL = 'https://www.mec.me/en-US/faucet';
@@ -19,19 +20,34 @@ export function WalletRoot({ children }: { children: ReactNode }) {
   );
 }
 
-function Mark({ meta, size = 36 }: { meta: Pick<WalletMeta, 'mark' | 'name'>; size?: number }) {
+type MarkMeta = { name: string; logo?: string };
+
+function Mark({ meta, size = 36 }: { meta: MarkMeta; size?: number }) {
+  const r = Math.round(size * 0.26);
+  if (meta.logo)
+    return (
+      <Image
+        src={meta.logo}
+        alt=""
+        aria-hidden
+        width={size}
+        height={size}
+        className="shrink-0 ring-1 ring-black/5"
+        style={{ width: size, height: size, borderRadius: r }}
+      />
+    );
+  // the devnet test signer has no brand: a plain amber key badge
   return (
-    <span
-      aria-hidden
-      className="inline-flex shrink-0 items-center justify-center rounded-xl font-semibold"
-      style={{ width: size, height: size, background: meta.mark.bg, color: meta.mark.fg, fontSize: size * 0.42 }}
-    >
-      {meta.mark.letter}
+    <span aria-hidden className="inline-flex shrink-0 items-center justify-center bg-amber-500 text-white" style={{ width: size, height: size, borderRadius: r }}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" style={{ width: size * 0.55, height: size * 0.55 }}>
+        <circle cx="8" cy="15" r="4" />
+        <path d="M10.8 12.2L20 3m-3 3l3 3m-6 0l2 2" />
+      </svg>
     </span>
   );
 }
 
-const DEV_MARK = { name: 'Devnet mnemonic', mark: { bg: '#f59e0b', fg: '#ffffff', letter: 'D' } };
+const DEV_MARK: MarkMeta = { name: 'Devnet mnemonic' };
 const markFor = (kind: string | null) => (kind && walletMeta(kind)) || DEV_MARK;
 
 function WalletIcon({ className = 'h-4 w-4' }: { className?: string }) {

@@ -1,6 +1,6 @@
 import type { OfflineSigner } from '@cosmjs/proto-signing';
 
-/** The subset of the Keplr API Pentos uses; ME Pass and Leap expose the same shape. */
+/** The subset of the Keplr API Pentos uses; ME Pass exposes the same shape. */
 export interface InjectedProvider {
   enable(chainId: string): Promise<void>;
   experimentalSuggestChain?(info: unknown): Promise<void>;
@@ -23,7 +23,7 @@ export function keepAppFee(p: InjectedProvider): void {
 }
 
 export interface DetectedProvider {
-  id: 'mepass' | 'keplr' | 'leap';
+  id: 'mepass' | 'keplr';
   name: string;
   provider: InjectedProvider;
 }
@@ -52,6 +52,5 @@ export function detectProviders(w: Win = (typeof window !== 'undefined' ? window
   if (isProvider(w.keplr) && !out.some((o) => o.provider === w.keplr)) {
     out.push({ id: inMePass ? 'mepass' : 'keplr', name: inMePass ? 'ME Pass' : 'Keplr', provider: w.keplr });
   }
-  if (isProvider(w.leap)) out.push({ id: 'leap', name: 'Leap', provider: w.leap });
   return out;
 }
