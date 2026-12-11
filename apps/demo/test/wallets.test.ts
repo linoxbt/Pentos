@@ -92,6 +92,14 @@ describe('every wallet the picker lists can be detected', () => {
     expect(WALLETS.map((w) => w.id)).toEqual(['mepass', 'keplr']);
     for (const w of WALLETS) expect(w.logo).toMatch(/^\/wallets\/[a-z]+\.png$/);
   });
+  it('opens a page inside Keplr Mobile with its documented universal link; ME Pass has none', () => {
+    const page = 'https://pentos-linoxbt1.vercel.app/console/agents?x=1&y=2';
+    const keplr = WALLETS.find((w) => w.id === 'keplr')!;
+    const link = new URL(keplr.openInApp!(page));
+    expect(link.origin + link.pathname).toBe('https://deeplink.keplr.app/web-browser');
+    expect(link.searchParams.get('url')).toBe(page);
+    expect(WALLETS.find((w) => w.id === 'mepass')!.openInApp).toBeUndefined();
+  });
   it('Keplr injected inside the ME Pass browser is offered as ME Pass', () => {
     const [p] = detectProviders({ keplr: fake(), navigator: { userAgent: 'Mozilla/5.0 MEPass/1.2' } } as never);
     expect(p?.id).toBe('mepass');

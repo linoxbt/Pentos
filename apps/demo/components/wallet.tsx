@@ -29,6 +29,8 @@ function Mark({ meta, size = 36 }: { meta: MarkMeta; size?: number }) {
       <Image
         src={meta.logo}
         alt=""
+        loading="eager"
+        unoptimized
         aria-hidden
         width={size}
         height={size}
@@ -80,7 +82,6 @@ export function WalletList() {
   const w = useWallet();
   const [mnemonic, setMnemonic] = useState('');
   const [mobile, setMobile] = useState(false);
-  const [copied, copy] = useCopy();
   useEffect(() => setMobile(isMobileUa(navigator.userAgent)), []);
   const chainReady = Boolean(config.chain.rpc && config.chain.contract);
   const detected = new Map(w.providers.map((p) => [p.id, p]));
@@ -90,17 +91,6 @@ export function WalletList() {
     <div className="space-y-3">
       {!chainReady && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">This site is not configured for a chain, so a wallet cannot do anything here yet.</p>
-      )}
-      {none && mobile && (
-        <div className="rounded-xl border border-brand/25 bg-brand-soft p-3 text-sm text-ink-2">
-          <p>
-            Phone browsers can&apos;t use wallet extensions. Open this page in the browser inside the <strong>ME Pass</strong> app (or Keplr Mobile) and
-            connect there.
-          </p>
-          <button type="button" onClick={() => copy(window.location.href)} className="mt-2 text-sm font-medium text-brand underline-offset-2 hover:underline">
-            {copied ? 'Link copied' : 'Copy this page’s link'}
-          </button>
-        </div>
       )}
       <ul className="space-y-2" aria-label="Wallets">
         {WALLETS.map((meta) => {
@@ -130,6 +120,26 @@ export function WalletList() {
               </li>
             );
           }
+          const app = mobile && meta.openInApp ? meta.openInApp(window.location.href) : null;
+          if (app)
+            return (
+              <li key={meta.id}>
+                <a
+                  href={app}
+                  aria-label={`Open this page in ${meta.name}`}
+                  className="flex w-full items-center gap-3 rounded-xl border border-line bg-surface p-3 text-left transition-colors hover:border-brand/50 hover:bg-brand-soft/40"
+                >
+                  <Mark meta={meta} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-semibold text-ink">{meta.name}</span>
+                    <span className="block truncate text-xs text-muted">{meta.phoneNote}</span>
+                  </span>
+                  <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 text-brand" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5" />
+                  </svg>
+                </a>
+              </li>
+            );
           return (
             <li key={meta.id} className="flex items-center gap-3 rounded-xl border border-dashed border-line p-3">
               <span className="opacity-60">
@@ -137,7 +147,7 @@ export function WalletList() {
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-medium text-ink-2">{meta.name}</span>
-                <span className="block text-xs text-muted">{mobile ? meta.mobileHint : meta.installHint}</span>
+                <span className="block text-xs text-muted">{mobile ? meta.phoneNote : meta.desktopNote}</span>
               </span>
               {meta.installUrl && !mobile && (
                 <a
@@ -176,10 +186,7 @@ export function WalletList() {
       )}
 
       <ErrorLine error={w.error} />
-      <p className="text-xs leading-relaxed text-muted">
-        Connect the wallet that holds your ME ID. Pentos never sees your recovery phrase: the wallet shows you each transaction and signs it only if you
-        approve.
-      </p>
+      <p className="text-center text-xs text-muted">Pentos never sees your recovery phrase.</p>
     </div>
   );
 }
@@ -238,9 +245,6 @@ export function WalletPicker() {
             <h2 id={titleId} className="text-lg font-semibold tracking-tight text-ink">
               {w.address ? 'Switch wallet' : 'Connect a wallet'}
             </h2>
-            <p className="mt-0.5 text-xs text-muted">
-              Network: <span className="font-mono">{config.chain.chainId}</span>
-            </p>
           </div>
           <button type="button" onClick={closePicker} aria-label="Close" className="-m-1 rounded-lg p-1.5 text-muted hover:bg-canvas hover:text-ink">
             <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" aria-hidden>

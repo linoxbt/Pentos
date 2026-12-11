@@ -5,14 +5,16 @@ export type WalletId = 'mepass' | 'keplr';
 export interface WalletMeta {
   id: WalletId;
   name: string;
-  /** one line under the name in the picker */
+  /** a few words under the name when the wallet is found */
   blurb: string;
-  /** where to get it; ME Pass has no public download link we can rely on, so it explains instead */
+  /** where to get the desktop extension, if there is one */
   installUrl?: string;
-  /** how to get it when it is not detected */
-  installHint: string;
-  /** the same, for a phone, where extensions do not exist */
-  mobileHint: string;
+  /** a few words when it is not found on a computer */
+  desktopNote: string;
+  /** a few words when it is not found on a phone */
+  phoneNote: string;
+  /** a link that opens a page inside the wallet's phone app, when the wallet documents one */
+  openInApp?: (pageUrl: string) => string;
   /** the wallet's own app icon, served from /public/wallets */
   logo: string;
   /** window event fired when the user switches account in the extension */
@@ -23,19 +25,23 @@ export const WALLETS: readonly WalletMeta[] = [
   {
     id: 'mepass',
     name: 'ME Pass',
-    blurb: 'The ME Network wallet that holds your ME ID',
-    installHint: 'Open this page in the browser inside the ME Pass app.',
-    mobileHint: 'Open this page in the browser inside the ME Pass app.',
+    blurb: 'Holds your ME ID',
+    // ME Pass documents no link that opens a web page inside the app, and its in-app
+    // signing (the ME Open Platform JSBridge) is only enabled for listed mini apps
+    desktopNote: 'Phone app only',
+    phoneNote: 'Not available in a browser yet',
     logo: '/wallets/mepass.png',
     keystoreEvent: 'keplr_keystorechange',
   },
   {
     id: 'keplr',
     name: 'Keplr',
-    blurb: 'Cosmos wallet, extension and app',
+    blurb: 'Extension or app',
     installUrl: 'https://www.keplr.app/get',
-    installHint: 'Install the Keplr extension, then import your ME Pass recovery phrase.',
-    mobileHint: 'Or open this page in the browser inside Keplr Mobile.',
+    desktopNote: 'Not installed',
+    phoneNote: 'Opens this page in Keplr',
+    // https://docs.keplr.app/api/mobile/deeplink: universal link, iOS and Android, falls back to keplr.app
+    openInApp: (pageUrl) => `https://deeplink.keplr.app/web-browser?url=${encodeURIComponent(pageUrl)}`,
     logo: '/wallets/keplr.png',
     keystoreEvent: 'keplr_keystorechange',
   },

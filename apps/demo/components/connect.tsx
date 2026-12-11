@@ -18,9 +18,6 @@ export function ConnectPanel() {
   }
   return (
     <Card title="Connect your wallet">
-      <p className="mb-3 text-sm text-ink-2">
-        The console acts for the ME ID in your wallet: it binds it, registers your agents, sets their allowance and can revoke them all.
-      </p>
       <WalletList />
     </Card>
   );
